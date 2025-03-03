@@ -1,116 +1,238 @@
-# AtomicReact
+# AtomicReactive
 
-AtomicReact - это легковесный фреймворк для создания пользовательских интерфейсов на React.
+AtomicReactive - это легковесный фреймворк для создания реактивных пользовательских интерфейсов без зависимостей от Node.js и других тяжелых библиотек. Фреймворк предоставляет реактивную архитектуру, работающую напрямую с PHP бэкендом.
 
-## Структура проекта
+![AtomicReactive Logo](docs/images/logo.png)
 
-*   **atomic-react/** - Код фреймворка.
-*   **examples/** - Примеры использования фреймворка.
+## Особенности
 
-## Начало работы
-
-1.  Установите зависимости: `npm install`
-2.  Запустите примеры: `npm start`
-
-## Документация
-
-Документация находится в разработке.
-
-## Возможности
-
-- Виртуальный DOM для эффективных обновлений интерфейса
-- Компонентная архитектура
-- Двустороннее связывание данных
-- Централизованное управление состоянием (Store)
-- Маршрутизация (Router)
-- Интернационализация (i18n)
-- Изолированные компонентные стили
-- Анимации и переходы
-- Поддержка форм с валидацией
-- Инструменты разработчика
-- Серверный рендеринг (SSR)
-- Гидратация клиентского приложения
-- Интеграция с PHP и другими серверными языками
+- ✨ **Нулевые зависимости** - никакого Node.js, npm или иных внешних библиотек
+- 🚀 **Легковесность** - минимальный размер, максимальная производительность
+- 🔄 **Двустороннее связывание** - автоматическое обновление DOM при изменении данных
+- 🧩 **Компонентная архитектура** - модульный подход к созданию интерфейсов
+- 🏪 **Централизованное хранилище** - удобное управление состоянием приложения
+- 🛣️ **Встроенная маршрутизация** - SPA без сложных настроек
+- 🌐 **PHP интеграция** - нативная работа с PHP на серверной стороне
+- 🎨 **Изолированные стили** - компонентно-ориентированный CSS
+- 🧰 **Готовые инструменты** - формы, валидация, анимации
 
 ## Установка
 
+Просто скопируйте необходимые файлы в ваш проект:
+
 ```bash
-# Клонируем репозиторий
-git clone https://github.com/yourusername/atomic-react.git
+# Клонирование репозитория
+git clone https://github.com/yourusername/atomic-reactive.git
 
-# Переходим в директорию проекта
-cd atomic-react
-
-# Для PHP проектов достаточно скопировать js и php файлы в проект
-cp -r js/ /path/to/your/project/js/
-cp *.php /path/to/your/project/
+# Копирование файлов фреймворка в ваш проект
+cp -r atomic-reactive/js/ /путь/к/вашему/проекту/js/
+cp atomic-reactive/src/php/* /путь/к/вашему/проекту/php/
 ```
 
-## Использование
+Подключите фреймворк в HTML:
+
+```html
+<script src="js/atomic.js"></script>
+```
+
+Подключите PHP часть в своем проекте:
+
+```php
+<?php
+require_once 'php/AtomicReactive.php';
+```
+
+## Быстрый старт
+
+### HTML Структура
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AtomicReactive App</title>
+    <script src="js/atomic.js"></script>
+</head>
+<body>
+    <div id="app"></div>
+    <script>
+        // Ваш код приложения будет здесь
+    </script>
+</body>
+</html>
+```
 
 ### Простой компонент
 
 ```javascript
-// Определяем компонент
-AtomicReact.defineComponent({
-    id: 'hello-world',
+// Определение компонента
+AtomicReactive.defineComponent({
+    id: 'counter',
     template: `
-        <div class="hello">
-            <h1>{{ state.message }}</h1>
-            <button @click="changeMessage">Изменить</button>
+        <div class="counter">
+            <h2>Счетчик: {{ state.count }}</h2>
+            <button @click="increment">+</button>
+            <button @click="decrement">-</button>
         </div>
     `,
     data: {
-        message: 'Привет, мир!'
+        count: 0
     },
     methods: {
-        changeMessage() {
-            this.state.message = 'Hello, AtomicReact!';
+        increment() {
+            this.state.count++;
+        },
+        decrement() {
+            this.state.count--;
         }
     }
 });
 
-// Монтируем компонент
+// Монтирование компонента
 document.addEventListener('DOMContentLoaded', () => {
-    const helloComponent = AtomicReact.getComponent('hello-world');
-    helloComponent.mount('#app');
+    AtomicReactive.mount('counter', '#app');
 });
 ```
 
-### Компонент с хранилищем состояния
+### Компонент с PHP данными
+
+```php
+<?php
+// Подготовка данных на PHP стороне
+$users = [
+    ['id' => 1, 'name' => 'Иван'],
+    ['id' => 2, 'name' => 'Мария'],
+    ['id' => 3, 'name' => 'Алексей']
+];
+
+// Преобразование в JSON для фронтенда
+$usersJson = json_encode($users);
+?>
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AtomicReactive с PHP</title>
+    <script src="js/atomic.js"></script>
+</head>
+<body>
+    <div id="app"></div>
+    <script>
+        // Получаем данные от PHP
+        const users = <?= $usersJson ?>;
+        
+        // Определяем компонент
+        AtomicReactive.defineComponent({
+            id: 'user-list',
+            template: `
+                <div class="user-list">
+                    <h2>Список пользователей</h2>
+                    <ul>
+                        <li v-for="user in state.users" key="user.id">
+                            {{ user.name }}
+                        </li>
+                    </ul>
+                </div>
+            `,
+            data: {
+                users: users
+            }
+        });
+        
+        // Монтируем компонент
+        AtomicReactive.mount('user-list', '#app');
+    </script>
+</body>
+</html>
+```
+
+## PHP Интеграция
+
+AtomicReactive тесно интегрируется с PHP через специальный класс AtomicComponent:
+
+```php
+<?php
+require_once 'AtomicReactive.php';
+
+// Создание компонента на PHP стороне
+class UserComponent extends AtomicComponent {
+    protected function fetchUsers() {
+        // Получаем данные из БД или другого источника
+        return [
+            ['id' => 1, 'name' => 'Иван'],
+            ['id' => 2, 'name' => 'Мария']
+        ];
+    }
+    
+    public function render() {
+        $users = $this->fetchUsers();
+        $usersJson = htmlspecialchars(json_encode($users));
+        
+        return "
+            <div class='user-component' data-users='{$usersJson}'>
+                <div class='user-list'></div>
+                <button data-atomic-event='click' data-event-handler='reloadUsers'>
+                    Обновить
+                </button>
+            </div>
+        ";
+    }
+    
+    public function getJSMethods() {
+        return [
+            'reloadUsers' => "
+                function() {
+                    // Здесь может быть AJAX-запрос для обновления данных
+                    fetch('/api/users')
+                        .then(response => response.json())
+                        .then(users => {
+                            this.state.users = users;
+                        });
+                }
+            "
+        ];
+    }
+}
+
+// Вывод компонента
+$userComponent = new UserComponent();
+echo $userComponent->toHTML();
+?>
+```
+
+## Управление состоянием
 
 ```javascript
-// Создаем хранилище состояния
-const store = AtomicReact.createStore({
+// Создание хранилища
+const store = AtomicReactive.createStore({
     state: {
-        count: 0
+        count: 0,
+        todos: []
     },
     mutations: {
         INCREMENT(state) {
             state.count++;
         },
-        DECREMENT(state) {
-            state.count--;
+        ADD_TODO(state, todo) {
+            state.todos.push(todo);
         }
     },
     actions: {
-        incrementAsync({ commit }) {
+        addTodoAsync({ commit }, text) {
             setTimeout(() => {
-                commit('INCREMENT');
-            }, 1000);
+                commit('ADD_TODO', { id: Date.now(), text, completed: false });
+            }, 500);
         }
     }
 });
 
-// Определяем компонент, связанный с хранилищем
-AtomicReact.defineComponent({
-    id: 'counter',
+// Использование хранилища в компоненте
+AtomicReactive.defineComponent({
+    id: 'counter-with-store',
     template: `
-        <div class="counter">
-            <p>Счет: {{ state.count }}</p>
+        <div>
+            <p>Счетчик из хранилища: {{ state.count }}</p>
             <button @click="increment">+</button>
-            <button @click="decrement">-</button>
-            <button @click="incrementAsync">+ async</button>
         </div>
     `,
     data() {
@@ -121,355 +243,328 @@ AtomicReact.defineComponent({
     methods: {
         increment() {
             store.commit('INCREMENT');
-        },
-        decrement() {
-            store.commit('DECREMENT');
-        },
-        incrementAsync() {
-            store.dispatch('incrementAsync');
         }
     },
     lifecycle: {
         mounted() {
-            // Подписка на изменения хранилища
             this.unsubscribe = store.subscribe(() => {
                 this.setState({ count: store.state.count });
             });
         },
         beforeDestroy() {
-            // Отписка при удалении компонента
-            if (this.unsubscribe) {
-                this.unsubscribe();
-            }
+            this.unsubscribe();
         }
     }
 });
 ```
 
-### Маршрутизация
+## Маршрутизация
 
 ```javascript
-// Создаем роутер
-const router = AtomicReact.createRouter({
-    mode: 'history',
+// Настройка маршрутизатора
+const router = AtomicReactive.createRouter({
+    mode: 'history', // или 'hash'
     routes: [
-        { path: '/', component: renderHomePage },
-        { path: '/about', component: renderAboutPage },
-        { path: '/user/:id', component: renderUserProfile },
-        { path: '*', component: renderNotFoundPage }
+        { path: '/', component: 'home-page' },
+        { path: '/users', component: 'user-list' },
+        { path: '/users/:id', component: 'user-detail' },
+        { path: '*', component: 'not-found' }
     ]
 });
 
-// Функция для рендеринга компонента на определенном маршруте
-function renderHomePage() {
-    const homeComponent = AtomicReact.getComponent('home-page');
-    homeComponent.mount('#app');
-}
-
-// Обработка параметров маршрута
-function renderUserProfile(route) {
-    const userId = route.params.id;
-    const userComponent = AtomicReact.getComponent('user-profile');
-    userComponent.setState({ userId });
-    userComponent.mount('#app');
-}
-
-// Запускаем роутер
-router.start('#app');
-```
-
-## API
-
-### Компоненты
-
-- `AtomicReact.defineComponent(options)` - определение компонента
-- `AtomicReact.getComponent(id)` - получение компонента по ID
-- `AtomicReact.mount(componentId, target)` - монтирование компонента в DOM
-
-### Управление состоянием
-
-- `AtomicReact.createStore(options)` - создание хранилища состояния
-- `store.commit(mutationType, payload)` - вызов мутации для изменения состояния
-- `store.dispatch(actionType, payload)` - вызов действия (поддерживает асинхронные операции)
-- `store.subscribe(callback)` - подписка на изменения состояния
-
-### Маршрутизация
-
-- `AtomicReact.createRouter(options)` - создание роутера
-- `router.push(path)` - переход к указанному маршруту
-- `router.replace(path)` - замена текущего маршрута без добавления в историю
-
-### Интернационализация
-
-- `AtomicI18n.setLocale(locale)` - установка языка
-- `AtomicI18n.t(key, params)` - получение перевода с подстановкой параметров
-- `AtomicI18n.loadLocaleMessages(locale, path)` - загрузка локализационных сообщений
-
-### Стили
-
-- `AtomicStyles.createStyles(componentId, cssStyles)` - создание изолированных стилей для компонента
-- `AtomicStyles.addGlobalStyles(cssStyles)` - добавление глобальных стилей
-
-## Серверный рендеринг (Node.js)
-
-```javascript
-const AtomicSSR = require('./js/server-side-rendering');
-const express = require('express');
-
-const app = express();
-
-// Middleware для серверного рендеринга компонентов
-app.use(AtomicSSR.expressMiddleware());
-
-app.get('/', (req, res) => {
-    res.renderAtomic('./components/HomePage', {
-        // Начальные пропсы
-        title: 'Главная страница'
-    });
-});
-
-app.listen(3000, () => {
-    console.log('Сервер запущен на порту 3000');
-});
-```
-
-## Гибридный подход с PHP
-
-```php
-<?php
-require_once 'AtomicReact.php';
-
-// Создаем компонент
-class WelcomeComponent extends AtomicComponent {
-    public function render() {
-        $name = $this->state['name'] ?? 'Гость';
-        
-        return "
-            <div class='welcome'>
-                <h1>Привет, {$name}!</h1>
-                <input type='text'
-                       value='{$name}'
-                       data-atomic-event
-                       data-event-type='input'
-                       data-event-handler='updateName'>
-            </div>
-        ";
-    }
-    
-    public function getJSMethods() {
-        return [
-            'updateName' => "function(params, event) {
-                this.state.name = event.target.value;
-            }"
-        ];
-    }
-}
-
-// Регистрируем и выводим компонент
-$welcome = AtomicReact::registerComponent(
-    new WelcomeComponent([], ['name' => 'Пользователь'])
-);
-
-echo AtomicReact::renderClientLib();
-echo $welcome->toHTML();
-```
-
-## Архитектура фреймворка
-
-AtomicReact построен по модульному принципу, что позволяет использовать только необходимые части:
-
-1. **Ядро (Core)**
-   - Компонентная система
-   - Виртуальный DOM
-   - Система реактивности
-
-2. **Дополнительные модули**
-   - Управление состоянием (Store)
-   - Маршрутизация (Router)
-   - Интернационализация (I18n)
-   - Система стилей (Styles)
-   - Анимации (Animate)
-   - Формы (Forms)
-   - DevTools
-
-3. **Серверные компоненты**
-   - PHP интеграция
-   - Node.js SSR
-   - Гидратация
-
-## Оптимизация производительности
-
-### Минимизация перерисовок
-
-```javascript
-// Используйте виртуальный DOM для минимизации обновлений
-AtomicReact.defineComponent({
-    id: 'optimized-list',
+// Компонент со ссылками для навигации
+AtomicReactive.defineComponent({
+    id: 'navigation',
     template: `
-        <ul>
-            <li v-for="item in state.items" :key="item.id">
-                {{ item.name }}
-            </li>
-        </ul>
+        <nav>
+            <a href="/" @click.prevent="navigate('/')">Главная</a>
+            <a href="/users" @click.prevent="navigate('/users')">Пользователи</a>
+        </nav>
     `,
-    data: {
-        items: []
-    },
     methods: {
-        // Используйте ключи для оптимизации обновления списков
-        addItem(item) {
-            this.state.items.push({...item, id: Date.now()});
+        navigate(path) {
+            router.push(path);
         }
     }
 });
-```
 
-### Мемоизация вычислений
-
-```javascript
-AtomicReact.defineComponent({
-    id: 'memoized-component',
-    template: `<div>{{ expensiveComputation }}</div>`,
-    data: {
-        value: 0,
-        _cachedResult: null,
-        _lastInput: null
-    },
-    methods: {
-        // Мемоизация дорогостоящих вычислений
-        get expensiveComputation() {
-            if (this.state._lastInput === this.state.value) {
-                return this.state._cachedResult;
-            }
-            
-            const result = /* сложное вычисление */ this.state.value * 2;
-            
-            this.state._cachedResult = result;
-            this.state._lastInput = this.state.value;
-            
-            return result;
-        }
-    }
-});
-```
-
-## Взаимодействие с другими библиотеками
-
-### Интеграция с jQuery
-
-```javascript
-AtomicReact.defineComponent({
-    id: 'jquery-integration',
-    template: `<div id="jquery-chart"></div>`,
+// Компонент для отображения содержимого текущего маршрута
+AtomicReactive.defineComponent({
+    id: 'router-view',
+    template: `<div class="router-view"></div>`,
     lifecycle: {
         mounted() {
-            // Пример интеграции с jQuery-плагином
-            $(this.element.querySelector('#jquery-chart')).chartPlugin({
-                data: this.state.chartData
+            // Подписываемся на изменение маршрута
+            this.unsubscribe = router.subscribe(() => {
+                const route = router.currentRoute;
+                const componentId = route.component;
+                
+                // Очищаем содержимое
+                this.element.innerHTML = '';
+                
+                // Монтируем нужный компонент
+                const component = AtomicReactive.getComponent(componentId);
+                
+                // Передаем параметры маршрута
+                component.setState({ params: route.params });
+                component.mount(this.element);
             });
+            
+            // Вызываем первоначальную обработку маршрута
+            router.navigate(window.location.pathname);
         },
         beforeDestroy() {
-            // Удаляем плагин перед удалением компонента
-            $(this.element.querySelector('#jquery-chart')).chartPlugin('destroy');
+            this.unsubscribe();
+        }
+    }
+});
+
+// Запуск роутера
+router.start();
+```
+
+## Работа с формами
+
+```javascript
+AtomicReactive.defineComponent({
+    id: 'contact-form',
+    template: `
+        <form @submit.prevent="submitForm" class="contact-form">
+            <div class="form-group">
+                <label for="name">Имя:</label>
+                <input id="name" type="text" v-model="state.form.name" required>
+                <div class="error" v-if="state.errors.name">{{ state.errors.name }}</div>
+            </div>
+            
+            <div class="form-group">
+                <label for="email">Email:</label>
+                <input id="email" type="email" v-model="state.form.email" required>
+                <div class="error" v-if="state.errors.email">{{ state.errors.email }}</div>
+            </div>
+            
+            <div class="form-group">
+                <label for="message">Сообщение:</label>
+                <textarea id="message" v-model="state.form.message" required></textarea>
+                <div class="error" v-if="state.errors.message">{{ state.errors.message }}</div>
+            </div>
+            
+            <button type="submit" :disabled="state.isSubmitting">
+                {{ state.isSubmitting ? 'Отправка...' : 'Отправить' }}
+            </button>
+            
+            <div class="success" v-if="state.submitted">
+                Ваше сообщение успешно отправлено!
+            </div>
+        </form>
+    `,
+    data: {
+        form: {
+            name: '',
+            email: '',
+            message: ''
+        },
+        errors: {},
+        isSubmitting: false,
+        submitted: false
+    },
+    methods: {
+        validate() {
+            const errors = {};
+            
+            if (!this.state.form.name.trim()) {
+                errors.name = 'Имя обязательно';
+            }
+            
+            if (!this.state.form.email.trim()) {
+                errors.email = 'Email обязателен';
+            } else if (!this.isValidEmail(this.state.form.email)) {
+                errors.email = 'Введите корректный email';
+            }
+            
+            if (!this.state.form.message.trim()) {
+                errors.message = 'Сообщение обязательно';
+            }
+            
+            this.state.errors = errors;
+            return Object.keys(errors).length === 0;
+        },
+        
+        isValidEmail(email) {
+            return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+        },
+        
+        submitForm() {
+            if (!this.validate()) {
+                return;
+            }
+            
+            this.state.isSubmitting = true;
+            
+            // Отправка формы через AJAX
+            fetch('/api/contact', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(this.state.form)
+            })
+            .then(response => response.json())
+            .then(data => {
+                this.state.isSubmitting = false;
+                this.state.submitted = true;
+                
+                // Сбрасываем форму
+                this.state.form = {
+                    name: '',
+                    email: '',
+                    message: ''
+                };
+            })
+            .catch(error => {
+                this.state.isSubmitting = false;
+                this.state.errors = {
+                    general: 'Произошла ошибка при отправке формы'
+                };
+                console.error('Error:', error);
+            });
         }
     }
 });
 ```
 
-### Использование с WebComponents
+## Компонентные стили
+
+AtomicReactive поддерживает изолированные стили для компонентов:
 
 ```javascript
-// Определение Web Component
-class MyWebComponent extends HTMLElement {
-    connectedCallback() {
-        // Создаем и монтируем AtomicReact компонент
-        const atomicComponent = AtomicReact.defineComponent({
-            id: 'atomic-in-web-component',
-            template: `<div>Web Component содержит AtomicReact</div>`
-        });
+AtomicReactive.defineComponent({
+    id: 'styled-component',
+    template: `
+        <div class="styled-component">
+            <h2>Компонент с изолированными стилями</h2>
+            <button class="primary-button">Нажми меня</button>
+        </div>
+    `,
+    styles: `
+        .styled-component {
+            padding: 20px;
+            background-color: #f5f5f5;
+            border-radius: 5px;
+        }
         
-        atomicComponent.mount(this);
-    }
-}
-
-// Регистрируем Web Component
-customElements.define('my-web-component', MyWebComponent);
+        .styled-component h2 {
+            color: #333;
+            font-size: 1.5em;
+        }
+        
+        .primary-button {
+            background-color: #4c8bf5;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+        
+        .primary-button:hover {
+            background-color: #3a70d6;
+        }
+    `,
+    data: {},
+    methods: {}
+});
 ```
 
-## Расширение фреймворка
-
-### Создание пользовательских директив
+## Жизненный цикл компонентов
 
 ```javascript
-// Добавление пользовательской директивы
-AtomicReact.directives.add('tooltip', {
-    mounted(el, binding) {
-        el.setAttribute('title', binding.value);
-        // Инициализация tooltip библиотекой
-    },
-    updated(el, binding) {
-        el.setAttribute('title', binding.value);
-    },
-    unmounted(el) {
-        // Удаление tooltip
-    }
-});
-
-// Использование в компоненте
-AtomicReact.defineComponent({
-    id: 'tooltip-component',
+AtomicReactive.defineComponent({
+    id: 'lifecycle-demo',
     template: `
-        <button v-tooltip="state.tooltipText">Hover Me</button>
+        <div class="lifecycle-component">
+            <h2>Демо жизненного цикла</h2>
+            <p>Состояние: {{ state.status }}</p>
+            <button @click="updateState">Обновить</button>
+        </div>
     `,
     data: {
-        tooltipText: 'This is a tooltip!'
+        status: 'инициализировано'
+    },
+    methods: {
+        updateState() {
+            this.state.status = 'обновлено пользователем';
+        }
+    },
+    lifecycle: {
+        created() {
+            console.log('Компонент создан');
+        },
+        beforeMount() {
+            console.log('Перед монтированием');
+        },
+        mounted() {
+            console.log('Компонент смонтирован в DOM');
+            this.state.status = 'смонтировано';
+            
+            // Таймер для демонстрации
+            this.timer = setTimeout(() => {
+                this.state.status = 'обновлено по таймеру';
+            }, 2000);
+        },
+        beforeUpdate() {
+            console.log('Перед обновлением');
+        },
+        updated() {
+            console.log('Компонент обновлен');
+        },
+        beforeDestroy() {
+            console.log('Перед удалением');
+            clearTimeout(this.timer);
+        },
+        destroyed() {
+            console.log('Компонент удален');
+        }
     }
 });
 ```
 
-### Создание пользовательских плагинов
+## Производительность
 
-```javascript
-// Определение плагина
-const LoggerPlugin = {
-    install(Atomic, options) {
-        // Добавляем глобальную функцию логирования
-        Atomic.log = function(msg) {
-            if (options.enabled) {
-                console.log(`[AtomicReact] ${msg}`);
-            }
-        };
-        
-        // Добавляем миксин для компонентов
-        Atomic.addMixin({
-            created() {
-                Atomic.log(`Component ${this.id} created`);
-            },
-            mounted() {
-                Atomic.log(`Component ${this.id} mounted`);
-            }
-        });
-    }
-};
+AtomicReactive спроектирован с учетом максимальной производительности:
 
-// Использование плагина
-AtomicReact.use(LoggerPlugin, { enabled: true });
-```
+- Минимальный объем кода (< 15KB в сжатом виде)
+- Нет виртуального DOM - прямое обновление только изменившихся участков
+- Ленивая инициализация компонентов
+- Автоматическое отслеживание зависимостей
+- Минимизация перерисовок с помощью оптимизированных обновлений
+
+## Совместимость с браузерами
+
+- Chrome (последние 2 версии)
+- Firefox (последние 2 версии)
+- Safari (последние 2 версии)
+- Edge (последние 2 версии)
+- IE11 (с полифилами)
+
+## Примеры
+
+В папке `/examples` представлены рабочие образцы использования фреймворка:
+
+- Todo-приложение
+- Форма с валидацией
+- Одностраничное приложение с маршрутизацией
+- PHP интеграция
+- Взаимодействие с API
+
+## Документация
+
+Полная документация доступна в разделе [/docs](/docs) репозитория.
 
 ## Вклад в проект
 
-Мы приветствуем вклад в развитие AtomicReact! Вот как вы можете помочь:
+Мы приветствуем вклад в развитие AtomicReactive! Вот как вы можете помочь:
 
-1. **Сообщите о проблеме**: Создайте issue в репозитории, если обнаружите баг или хотите предложить улучшение.
-2. **Предложите код**: Сделайте fork репозитория, внесите изменения и создайте Pull Request.
-3. **Улучшите документацию**: Документация так же важна, как и код.
-4. **Напишите примеры**: Примеры использования помогают новым пользователям быстрее освоиться с фреймворком.
-
-### Процесс разработки
-
-1. Fork репозитория
-2. Клонируйте ваш fork: `git clone https://github.com/your-username/atomic-react.git`
-3. Создайте ветку для ваших изменений: `git checkout -b feature/amazing-feature`
-4. Внесите изменения и создайте коммиты: `git commit -m 'Add amazing feature'`
-5. Отправьте изменения в свой fork: `git push origin feature/amazing-feature`
-6. Откройте Pull Request в основной репозиторий
+1. **Сообщайте о проблемах**: Создайте issue, если обнаружите баг или хотите предложить улучшение.
+2. **Предлагайте код**: Сделайте fork репозитория, внесите изменения и создайте Pull Request.
+3. **Улучшайте документацию**: Помогите сделать фреймворк более понятным для новых пользователей.
