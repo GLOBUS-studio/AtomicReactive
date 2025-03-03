@@ -1,0 +1,22 @@
+{
+  "app": {
+    "title": "AtomicReact Application",
+    "welcome": "Welcome, {name}!"
+  },
+  "nav": {
+    "home": "Home",
+    "about": "About",
+    "contact": "Contact"
+  },
+  "user": {
+    "greeting": "Hello, {name}!",
+    "lastLogin": "Last login: {date:date}"
+  },
+  "messages": {
+    "saved": "Successfully saved!",
+    "error": "An error occurred!"
+  },
+  "plurals": {
+    "items": ["{count} item", "{count} items"]
+  }
+}

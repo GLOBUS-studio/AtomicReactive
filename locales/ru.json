@@ -1,0 +1,22 @@
+{
+  "app": {
+    "title": "AtomicReact Приложение",
+    "welcome": "Добро пожаловать, {name}!"
+  },
+  "nav": {
+    "home": "Главная",
+    "about": "О нас",
+    "contact": "Контакты"
+  },
+  "user": {
+    "greeting": "Привет, {name}!",
+    "lastLogin": "Последний вход: {date:date}"
+  },
+  "messages": {
+    "saved": "Сохранено успешно!",
+    "error": "Произошла ошибка!"
+  },
+  "plurals": {
+    "items": ["{count} товар", "{count} товара", "{count} товаров"]
+  }
+}
