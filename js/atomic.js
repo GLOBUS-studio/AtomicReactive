@@ -14,7 +14,7 @@ const AtomicReact = (function() {
             this.props = props;
             this.element = null;
             this._vNode = null;
-            
+             
             // Инициализация жизненного цикла (с проверкой наличия модуля)
             this.lifecycle = typeof AtomicLifecycle !== 'undefined' 
                 ? AtomicLifecycle.createLifecycle(lifecycleHooks)
