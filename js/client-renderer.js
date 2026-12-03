@@ -2,10 +2,26 @@ const AtomicRenderer = (function() {
     // Кэш шаблонных функций
     const templateCache = new Map();
     
+    // Имена, которые нельзя объявлять через const
+    const RESERVED_WORDS = new Set([
+        'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger',
+        'default', 'delete', 'do', 'else', 'export', 'extends', 'finally',
+        'for', 'function', 'if', 'import', 'in', 'instanceof', 'let', 'new',
+        'return', 'super', 'switch', 'this', 'throw', 'try', 'typeof', 'var',
+        'void', 'while', 'with', 'yield', 'enum', 'await', 'implements',
+        'package', 'protected', 'static', 'interface', 'private', 'public',
+        '__proto__', 'constructor', 'prototype', 'arguments', 'eval'
+    ]);
+    
     // Создание функции шаблона из строки
-    function createTemplateFunction(templateString) {
-        if (templateCache.has(templateString)) {
-            return templateCache.get(templateString);
+    function createTemplateFunction(templateString, scopeKeys = []) {
+        const validKeys = scopeKeys.filter(key => 
+            /^[A-Za-z_$][\w$]*$/.test(key) && !RESERVED_WORDS.has(key)
+        );
+        const cacheKey = templateString + '\u0000' + validKeys.join(',');
+        
+        if (templateCache.has(cacheKey)) {
+            return templateCache.get(cacheKey);
         }
         
         // Предварительная обработка директив
@@ -13,21 +29,42 @@ const AtomicRenderer = (function() {
         
         // Создаем функцию из строки шаблона
         try {
+            // with(this) запрещен в strict/CSP-окружениях, поэтому явно
+            // объявляем доступные имена из контекста рендера.
+            const declarations = validKeys
+                .map(key => `const ${key} = this[${JSON.stringify(key)}];`)
+                .join('\n');
             const functionBody = `
-                const result = [];
-                with(this) {
-                    result.push(\`${processedTemplate}\`);
-                }
-                return result.join('');
+                ${declarations}
+                return \`${processedTemplate}\`;
             `;
             
             const templateFunction = new Function(functionBody);
-            templateCache.set(templateString, templateFunction);
+            templateCache.set(cacheKey, templateFunction);
             return templateFunction;
         } catch (error) {
             console.error('Error creating template function:', error);
             return () => '';
         }
+    }
+    
+    // Простые литералы в аргументах события: navigate('/'), toggle(1, true)
+    function parseEventArgs(source) {
+        if (!source || !source.trim()) return [];
+        
+        return source.split(',').map(part => {
+            const value = part.trim();
+            if ((value.startsWith("'") && value.endsWith("'")) ||
+                (value.startsWith('"') && value.endsWith('"'))) {
+                return value.slice(1, -1);
+            }
+            if (/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+            if (value === 'true') return true;
+            if (value === 'false') return false;
+            if (value === 'null') return null;
+            if (value === 'undefined') return undefined;
+            return value;
+        });
     }
     
     // Предварительная обработка директив в шаблоне с улучшенной обработкой ошибок
@@ -44,15 +81,16 @@ const AtomicRenderer = (function() {
                 // Обработка {{выражений}} с защитой от ошибок
                 .replace(/{{\s*(.*?)\s*}}/g, (_, expr) => {
                     // Защита от XSS и обработка ошибок в выражениях
-                    return "${(function() { try { return escapeHtml(" + expr + ") || ''; } catch(e) { console.error('Error in expression: " + 
-                        expr.replace(/"/g, '\\"') + "', e); return ''; } })()}";
+                    const errorLabel = JSON.stringify('Error in expression: ' + expr);
+                    return "${(function() { try { return escapeHtml(" + expr + ") || ''; } catch(e) { console.error(" +
+                        errorLabel + ", e); return ''; } })()}";
                 })
                 
                 // Обработка v-if с улучшенной надежностью
                 .replace(/v-if="(.*?)"/g, (_, condition) => {
+                    const errorLabel = JSON.stringify('Error in v-if condition: ' + condition);
                     return "${(function() { try { return (" + condition + ") ? '' : 'style=\"display:none\"'; } " +
-                        "catch(e) { console.error('Error in v-if condition: " + 
-                        condition.replace(/"/g, '\\"') + "', e); return ''; } })()}";
+                        "catch(e) { console.error(" + errorLabel + ", e); return ''; } })()}";
                 })
                 
                 // Заменяем :class на динамические классы с обработкой ошибок
@@ -63,10 +101,12 @@ const AtomicRenderer = (function() {
                                 console.warn('Invalid class binding:', pair);
                                 return '';
                             }
-                            const [className, condition] = pair.split(':').map(p => p.trim());
-                            return `\${(function() { try { return (${condition}) ? '${className}' : ''; } catch(e) { console.error('Error in class binding: ${className}', e); return ''; } })()}`;
+                            const [rawClassName, condition] = pair.split(':').map(p => p.trim());
+                            const className = rawClassName.replace(/^['"]|['"]$/g, '');
+                            const errorLabel = JSON.stringify('Error in class binding: ' + className);
+                            return `\${(function() { try { return (${condition}) ? '${className}' : ''; } catch(e) { console.error(${errorLabel}, e); return ''; } })()}`;
                         }).join(' ');
-                        return `class="\${${classes}}"`;
+                        return `class="${classes}"`;
                     } catch (e) {
                         console.error('Error processing class directive:', e);
                         return 'class=""';
@@ -79,42 +119,56 @@ const AtomicRenderer = (function() {
                     if (['checked', 'disabled', 'required', 'readonly', 'selected', 'multiple'].includes(attrName)) {
                         return `\${(function() { try { return (${expr}) ? '${attrName}' : ''; } catch(e) { console.error('Error in attribute binding: ${attrName}', e); return ''; } })()}`;
                     } else {
-                        // Обычные атрибуты
-                        return `${attrName}="\${(function() { try { return (${expr}); } catch(e) { console.error('Error in attribute binding: ${attrName}', e); return ''; } })()}"`;
+                        // Обычные атрибуты: значение экранируется, иначе
+                        // пользовательские данные ломают HTML/атрибут.
+                        return `${attrName}="\${(function() { try { return escapeHtml(${expr}); } catch(e) { console.error('Error in attribute binding: ${attrName}', e); return ''; } })()}"`;
                     }
                 })
                 
                 // Добавляем обработку v-model для двусторонней привязки
                 .replace(/v-model="state\.(.*?)"/g, (_, prop) => {
-                    return `value="\${state.${prop} || ''}" data-atomic-event data-event-type="input" data-event-handler="__update_${prop}" data-event-params='{"prop":"${prop}"}'`;
+                    return `value="\${escapeHtml(state.${prop} || '')}" data-atomic-event data-event-type="input" data-event-handler="__atomic_update" data-event-params='{"prop":"${prop}"}'`;
                 })
                 
-                // Обработка директивы @event для более короткой записи обработчиков
-                .replace(/@([a-zA-Z-]+)="(.*?)"/g, (_, eventName, methodExpr) => {
-                    // Проверяем, содержит ли выражение вызов функции с параметрами
+                // Обработка директивы @event, включая модификаторы .prevent/.stop
+                .replace(/@([a-zA-Z-]+)((?:\.[a-zA-Z-]+)*)="(.*?)"/g, (_, eventName, modifiers, methodExpr) => {
                     const hasParams = methodExpr.includes('(') && methodExpr.includes(')');
-                    let methodName, paramsString;
+                    let methodName = methodExpr.trim();
+                    let args = [];
+                    let paramsString = '';
                     
                     if (hasParams) {
-                        // Извлекаем имя метода и параметры
                         const matches = methodExpr.match(/([^(]+)\((.*)\)/);
                         if (matches) {
                             methodName = matches[1].trim();
                             paramsString = matches[2].trim();
-                            // Создаем JSON для параметров
-                            const eventParams = `'{"params":[${paramsString}]}'`;
-                            return `data-atomic-event data-event-type="${eventName}" data-event-handler="${methodName}" data-event-params=${eventParams}`;
+                            args = parseEventArgs(paramsString);
                         }
                     }
                     
-                    // Простой случай без параметров
-                    return `data-atomic-event data-event-type="${eventName}" data-event-handler="${methodExpr}"`;
+                    const modifierAttr = modifiers
+                        ? ` data-event-modifiers="${modifiers.replace(/\./g, ',').replace(/^,/, '')}"`
+                        : '';
+                    
+                    // Литералы кладем в JSON сразу. Выражения с переменными
+                    // (todo.id) вычисляются при рендере элемента списка.
+                    const simpleArgs = paramsString && paramsString.split(',').every(part =>
+                        /^\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?|true|false|null|undefined)\s*$/.test(part)
+                    );
+                    let argsAttr = '';
+                    if (args.length && simpleArgs) {
+                        argsAttr = ` data-event-args='${JSON.stringify(args).replace(/'/g, '&#39;')}'`;
+                    } else if (paramsString) {
+                        argsAttr = ` data-event-args-expr="${paramsString.replace(/"/g, '&quot;')}"`;
+                    }
+                    
+                    return `data-atomic-event data-event-type="${eventName}" data-event-handler="${methodName}"${modifierAttr}${argsAttr}`;
                 });
             
             // Примитивная обработка v-for с улучшенной защитой
             // Ищем все v-for директивы: <tag v-for="item in items">
-            const vForPattern = /<([a-z][a-z0-9]*)[^>]*v-for="([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g;
-            processed = processed.replace(vForPattern, (match, tag, expression, content) => {
+            const vForPattern = /<([a-z][a-z0-9]*)([^>]*?)\s*v-for="([^"]*)"([^>]*)>([\s\S]*?)<\/\1>/g;
+            processed = processed.replace(vForPattern, (match, tag, beforeAttrs, expression, afterAttrs, content) => {
                 try {
                     // Разбираем выражение v-for="item in items" или v-for="(item, index) in items"
                     let item, items, index;
@@ -143,19 +197,39 @@ const AtomicRenderer = (function() {
                         return match; // Возвращаем исходный HTML если не смогли разобрать выражение
                     }
                     
+                    // Сохраняем остальные атрибуты элемента (class, data-* и т.д.)
+                    const attrs = (beforeAttrs + ' ' + afterAttrs)
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                    const attrsCode = attrs ? ` ${attrs}` : '';
+                    const forError = JSON.stringify('Error processing v-for: ' + expression);
+                    
                     // Генерируем JavaScript код для создания списка элементов с защитой от ошибок
                     return `\${(function() { try { 
                         const _items = ${items};
                         if (!_items) return '';
+                        const _render = (${item}, ${index}) => {
+                            let _html = \`<${tag}${attrsCode}>${content}</${tag}>\`;
+                            if (_html.indexOf('data-event-args-expr=') !== -1) {
+                                _html = _html.replace(/data-event-args-expr="([^"]*)"/g, function(_, _expr) {
+                                    try {
+                                        const _fn = new Function('${item}', '${index}', 'state', 'props', 'return [' + _expr + '];');
+                                        const _args = _fn(${item}, ${index}, state, props);
+                                        return "data-event-args='" + JSON.stringify(_args).replace(/'/g, '&#39;') + "'";
+                                    } catch (_e) { return ''; }
+                                });
+                            }
+                            return _html;
+                        };
                         if (Array.isArray(_items)) {
-                            return _items.map((${item}, ${index}) => \`${content}\`).join('');
+                            return _items.map(_render).join('');
                         } else if (typeof _items === 'object') {
                             // Поддержка объектов в v-for
-                            return Object.entries(_items).map(([${index}, ${item}]) => \`${content}\`).join('');
+                            return Object.entries(_items).map(([${index}, ${item}]) => _render(${item}, ${index})).join('');
                         }
                         return '';
                     } catch(e) { 
-                        console.error('Error processing v-for: ${expression}', e); 
+                        console.error(${forError}, e); 
                         return ''; 
                     } })()}`;
                 } catch (e) {
@@ -176,7 +250,7 @@ const AtomicRenderer = (function() {
                         .replace(/'/g, "&#039;");
                 }
                 return \`${processed}\`;
-            })()}`;
+            }).call(this)}`;
             
             return processed;
         } catch (error) {
@@ -188,11 +262,11 @@ const AtomicRenderer = (function() {
     
     // Рендеринг шаблона с данными
     function renderTemplate(templateString, data) {
-        const templateFn = createTemplateFunction(templateString);
         try {
             // Добавляем доступ к вычисляемым свойствам
             const renderContext = {
                 ...data,
+                methods: { ...(data.methods || {}) },
                 // Метод для обработки вычисляемых свойств
                 get: function(propName) {
                     // Проверяем, является ли свойство геттером
@@ -204,17 +278,25 @@ const AtomicRenderer = (function() {
                     return this.state[propName];
                 }
             };
+            renderContext.get = renderContext.get.bind(renderContext);
             
             // Добавление обработчиков для v-model
-            if (data.state && data.methods) {
+            if (data.state) {
                 for (const key in data.state) {
-                    renderContext.methods = renderContext.methods || {};
                     renderContext.methods[`__update_${key}`] = function(params, event) {
-                        this.state[params.prop] = event.target.value;
+                        if (event && event.target) {
+                            this.state[params.prop || key] = event.target.type === 'checkbox'
+                                ? event.target.checked
+                                : event.target.value;
+                        }
                     }.bind(renderContext);
                 }
             }
             
+            const templateFn = createTemplateFunction(
+                templateString, 
+                Object.keys(renderContext)
+            );
             return templateFn.call(renderContext);
         } catch (error) {
             console.error('Error rendering template:', error, templateString);
@@ -246,7 +328,16 @@ const AtomicRenderer = (function() {
         
         // Добавляем прямой доступ к свойствам state для шаблона
         Object.keys(component.state || {}).forEach(key => {
-            context[key] = component.state[key];
+            if (!['state', 'props', 'methods', 'get'].includes(key)) {
+                context[key] = component.state[key];
+            }
+        });
+        
+        // Методы тоже доступны по короткому имени: formatDate(...)
+        Object.keys(component.methods || {}).forEach(key => {
+            if (!(key in context) && !key.startsWith('__update_')) {
+                context[key] = component.methods[key];
+            }
         });
         
         // Рендерим шаблон с текущим состоянием и пропсами
@@ -256,6 +347,12 @@ const AtomicRenderer = (function() {
         if (typeof AtomicVDom !== 'undefined') {
             const oldVNode = component._vNode;
             const newVNode = AtomicVDom.createVNode(renderedHTML);
+            
+            if (!newVNode) {
+                if (component.element) component.element.innerHTML = '';
+                component._vNode = null;
+                return '';
+            }
             
             // Сохраняем новый виртуальный узел
             component._vNode = newVNode;
@@ -268,6 +365,10 @@ const AtomicRenderer = (function() {
                 } else {
                     // Первичное создание DOM
                     const element = AtomicVDom.createDOMElement(newVNode);
+                    if (element.nodeType === 1) {
+                        if (!element.id) element.id = component.id;
+                        element.setAttribute('data-atomic-component', '');
+                    }
                     if (component.element.parentNode) {
                         component.element.parentNode.replaceChild(element, component.element);
                     }

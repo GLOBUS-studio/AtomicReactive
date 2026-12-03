@@ -22,7 +22,9 @@ const AtomicReact = (function() {
             
             // Привязка методов к контексту компонента
             for (let method in methods) {
-                this.methods[method] = methods[method].bind(this);
+                if (typeof methods[method] === 'function') {
+                    this.methods[method] = methods[method].bind(this);
+                }
             }
             
             // Инициализация компонента (настройка реактивности)
@@ -85,7 +87,13 @@ const AtomicReact = (function() {
                     const fn = new Function('state', 'props', `return ${expr}`);
                     const result = fn.call(this, this.state, this.props);
                     
-                    return result !== undefined && result !== null ? result : '';
+                    if (result === undefined || result === null) return '';
+                    return String(result)
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#039;');
                 } catch (e) {
                     console.error('Error rendering template:', e);
                     return '';
@@ -147,17 +155,15 @@ const AtomicReact = (function() {
         
         // Уничтожение компонента
         destroy() {
-            // Вызываем хук жизненного цикла перед уничтожением
-            if (this.lifecycle.beforeDestroy) {
-                this.lifecycle.beforeDestroy.call(this);
-            }
-            
             // Если доступен AtomicLifecycle, используем его
             if (typeof AtomicLifecycle !== 'undefined') {
                 return AtomicLifecycle.destroyComponent(this);
             }
             
-            // Иначе удаляем элемент из DOM и очищаем ссылки
+            // Иначе вызываем хук и удаляем элемент из DOM
+            if (this.lifecycle.beforeDestroy) {
+                this.lifecycle.beforeDestroy.call(this);
+            }
             if (this.element && this.element.parentNode) {
                 this.element.parentNode.removeChild(this.element);
             }
@@ -364,6 +370,12 @@ const AtomicReact = (function() {
                 const oldVNode = component._vNode;
                 const newVNode = AtomicVDom.createVNode(html);
                 
+                if (!newVNode) {
+                    if (component.element) component.element.innerHTML = '';
+                    component._vNode = null;
+                    return;
+                }
+                
                 // Обновляем DOM с минимальными изменениями
                 if (component.element && oldVNode) {
                     AtomicVDom.updateDOM(component.element.parentNode, oldVNode, newVNode);
@@ -382,7 +394,7 @@ const AtomicReact = (function() {
         // Отправка запроса на сервер с поддержкой CSRF-токенов и пакетных запросов
         sendToServer(componentId, action, params) {
             // Получаем CSRF-токен из мета-тега или скрытого поля
-            const csrfToken = getCsrfToken();
+            const csrfToken = this.getCsrfToken();
             
             // Формируем данные запроса
             const requestData = {
@@ -397,7 +409,8 @@ const AtomicReact = (function() {
             }
             
             // Определяем URL обработчика запросов
-            const handlerUrl = getConfig().handlerUrl || 'atomic_handler.php';
+            const config = (typeof window !== 'undefined' && window.AtomicReactConfig) || {};
+            const handlerUrl = config.handlerUrl || 'atomic_handler.php';
             
             // Отправляем запрос
             return fetch(handlerUrl, {
@@ -422,7 +435,7 @@ const AtomicReact = (function() {
         // Отправка пакетного запроса на сервер
         sendBatchToServer(requests) {
             // Получаем CSRF-токен
-            const csrfToken = getCsrfToken();
+            const csrfToken = this.getCsrfToken();
             
             // Формируем данные пакетного запроса
             const batchData = {
@@ -435,7 +448,8 @@ const AtomicReact = (function() {
             }
             
             // Определяем URL обработчика пакетных запросов
-            const handlerUrl = getConfig().batchHandlerUrl || 'batch_handler.php';
+            const config = (typeof window !== 'undefined' && window.AtomicReactConfig) || {};
+            const handlerUrl = config.batchHandlerUrl || 'batch_handler.php';
             
             // Отправляем запрос
             return fetch(handlerUrl, {
@@ -475,64 +489,130 @@ const AtomicReact = (function() {
             return null;
         },
         
-        // Привязка событий к DOM элементам
+        // Привязка событий к DOM элементам.
+        // Обработчики вешаются на существующие узлы: cloneNode() ломал ссылки VDOM.
         bindEvents(id) {
             const component = this.getComponent(id);
-            if (!component || !component.element) return;
+            if (!component || !component.element || 
+                typeof component.element.querySelectorAll !== 'function') return;
             
-            // Находим все элементы с атрибутом data-atomic-event и привязываем события
+            const bind = (element, eventType, methodName, args, modifiers = [], argsExpression = '') => {
+                if (!methodName) return;
+                if (!element._atomicEvents) {
+                    element._atomicEvents = {};
+                }
+                
+                // Снимаем старый обработчик этого типа, если он был
+                if (element._atomicEvents[eventType]) {
+                    element.removeEventListener(eventType, element._atomicEvents[eventType]);
+                }
+                
+                const handler = (e) => {
+                    if (modifiers.includes('prevent')) e.preventDefault();
+                    if (modifiers.includes('stop')) e.stopPropagation();
+                    
+                    // Встроенный v-model: обновляет вложенный путь state
+                    if (methodName === '__atomic_update') {
+                        const prop = args && args.prop;
+                        if (prop && e.target) {
+                            const parts = prop.split('.');
+                            let target = component.state;
+                            for (let i = 0; i < parts.length - 1; i++) {
+                                target = target[parts[i]];
+                                if (!target) return;
+                            }
+                            target[parts[parts.length - 1]] = e.target.type === 'checkbox'
+                                ? e.target.checked
+                                : e.target.value;
+                        }
+                        return;
+                    }
+                    
+                    const method = component.methods && component.methods[methodName];
+                    if (typeof method !== 'function') return;
+                    
+                    let callArgs = args;
+                    if (argsExpression) {
+                        try {
+                            callArgs = new Function(
+                                'state', 'props', 'methods', 'event',
+                                `return [${argsExpression}];`
+                            ).call(component, component.state, component.props, component.methods, e);
+                        } catch (err) {
+                            console.error('[AtomicReact] Invalid event arguments:', argsExpression, err);
+                            callArgs = [];
+                        }
+                    }
+                    
+                    const result = Array.isArray(callArgs)
+                        ? method.apply(component, callArgs.concat(e))
+                        : method.call(component, callArgs, e);
+                    
+                    // Предотвращаем действие по умолчанию только при явном false
+                    if (result === false) {
+                        e.preventDefault();
+                    }
+                };
+                
+                element.addEventListener(eventType, handler);
+                element._atomicEvents[eventType] = handler;
+            };
+            
+            // Декларативные события: data-atomic-event + data-event-*
             const eventElements = component.element.querySelectorAll('[data-atomic-event]');
             eventElements.forEach(element => {
                 const eventType = element.getAttribute('data-event-type') || 'click';
-                const eventHandler = element.getAttribute('data-event-handler');
-                const eventParams = element.getAttribute('data-event-params');
+                const methodName = element.getAttribute('data-event-handler');
+                const rawParams = element.getAttribute('data-event-params');
+                const rawArgs = element.getAttribute('data-event-args');
+                const argsExpression = element.getAttribute('data-event-args-expr') || '';
+                const modifiers = (element.getAttribute('data-event-modifiers') || '')
+                    .split(',')
+                    .filter(Boolean);
                 
-                // Удаляем существующие обработчики
-                const newElement = element.cloneNode(true);
-                element.parentNode.replaceChild(newElement, element);
-                
-                // Парсим параметры событий с проверкой
                 let params = {};
-                if (eventParams) {
+                let args = null;
+                if (rawParams) {
                     try {
-                        params = JSON.parse(eventParams);
+                        params = JSON.parse(rawParams);
                     } catch (e) {
-                        console.error(`[AtomicReact] Invalid event params JSON: ${eventParams}`);
+                        console.error(`[AtomicReact] Invalid event params JSON: ${rawParams}`);
+                    }
+                }
+                if (rawArgs) {
+                    try {
+                        args = JSON.parse(rawArgs);
+                    } catch (e) {
+                        console.error(`[AtomicReact] Invalid event args JSON: ${rawArgs}`);
                     }
                 }
                 
-                // Добавляем новый обработчик
-                newElement.addEventListener(eventType, (e) => {
-                    e.preventDefault();
-                    
-                    if (component.methods && component.methods[eventHandler]) {
-                        component.methods[eventHandler](params, e);
-                    }
-                });
+                // Поддержка @click="method(arg1, arg2)"
+                if (!args && params && Array.isArray(params.params)) {
+                    args = params.params;
+                }
+                
+                bind(
+                    element,
+                    eventType,
+                    methodName,
+                    args && args.length ? args : params,
+                    modifiers,
+                    argsExpression
+                );
             });
             
-            // Добавляем обработку директив @event (новый синтаксис)
-            const newEventElements = component.element.querySelectorAll('[\\@click], [\\@input], [\\@change], [\\@submit], [\\@keyup], [\\@keydown], [\\@focus], [\\@blur]');
-            newEventElements.forEach(element => {
-                // Проходим по всем атрибутам элемента
+            // Сырые атрибуты @event (для шаблонов без предобработки)
+            Array.from(component.element.querySelectorAll('*')).forEach(element => {
                 Array.from(element.attributes).forEach(attr => {
-                    if (attr.name.startsWith('@')) {
-                        const eventType = attr.name.substring(1); // Удаляем @ из имени
-                        const methodName = attr.value;
-                        
-                        // Удаляем существующие обработчики
-                        const newElement = element.cloneNode(true);
-                        element.parentNode.replaceChild(newElement, element);
-                        
-                        // Добавляем новый обработчик
-                        newElement.addEventListener(eventType, (e) => {
-                            e.preventDefault();
-                            
-                            if (component.methods && component.methods[methodName]) {
-                                component.methods[methodName](e);
-                            }
-                        });
-                    }
+                    if (!attr.name.startsWith('@')) return;
+                    
+                    const parts = attr.name.substring(1).split('.');
+                    const eventType = parts.shift();
+                    const match = attr.value.match(/^\s*([\w$]+)\s*(?:\((.*)\))?\s*$/);
+                    if (!match) return;
+                    
+                    bind(element, eventType, match[1], null, parts);
                 });
             });
         },

@@ -4,7 +4,11 @@ const AtomicVDom = (function() {
         if (typeof nodeOrHtml === 'string') {
             const tempDiv = document.createElement('div');
             tempDiv.innerHTML = nodeOrHtml;
-            return domToVNode(tempDiv.firstChild);
+            // Шаблон может начинаться с пробелов/переводов строк
+            const first = Array.from(tempDiv.childNodes).find(node =>
+                node.nodeType === 1 || (node.nodeType === 3 && node.nodeValue.trim() !== '')
+            );
+            return domToVNode(first || tempDiv.firstChild);
         } else {
             return domToVNode(nodeOrHtml);
         }
@@ -13,8 +17,9 @@ const AtomicVDom = (function() {
     // Преобразование DOM узла в виртуальный узел
     function domToVNode(domNode) {
         if (!domNode) return null;
+        if (domNode.nodeType !== 1 && domNode.nodeType !== 3) return null;
         
-        if (domNode.nodeType === Node.TEXT_NODE) {
+        if (domNode.nodeType === 3) {
             return { type: 'text', value: domNode.nodeValue, dom: domNode };
         }
         
@@ -49,14 +54,16 @@ const AtomicVDom = (function() {
     // Создание DOM элемента из виртуального узла с поддержкой SVG
     function createDOMElement(vNode) {
         if (vNode.type === 'text') {
-            return document.createTextNode(vNode.value);
+            const textNode = document.createTextNode(vNode.value);
+            vNode.dom = textNode;
+            return textNode;
         }
         
         // Проверяем, является ли узел SVG элементом
-        const isSvg = vNode.type === 'svg' || 
-                      (typeof window !== 'undefined' && 
-                       typeof window.AtomicSVGSupport !== 'undefined' && 
-                       window.AtomicSVGSupport.isSVGTag(vNode.type));
+        const isSvg = vNode.isSvg === true ||
+                      vNode.type === 'svg' || 
+                      (typeof AtomicSVGSupport !== 'undefined' && 
+                       AtomicSVGSupport.isSVGTag(vNode.type));
                        
         let element;
         
@@ -70,7 +77,7 @@ const AtomicVDom = (function() {
                 
                 // Обработка SVG-специфичных атрибутов
                 if (key.startsWith('xlink:')) {
-                    element.setAttributeNS('http://www.w3.org/1999/xlink', key.replace('xlink:', ''), value);
+                    element.setAttributeNS('http://www.w3.org/1999/xlink', key, value);
                 } else {
                     // Некоторые атрибуты в SVG должны быть в camelCase
                     const adjustedKey = key.replace(/-([a-z])/g, (g) => g[1].toUpperCase());
@@ -83,7 +90,7 @@ const AtomicVDom = (function() {
             
             // Применяем атрибуты
             for (const [key, value] of Object.entries(vNode.props || {})) {
-                if (key.startsWith('on')) {
+                if (key.startsWith('on') && typeof value === 'function') {
                     const eventName = key.substring(2).toLowerCase();
                     element.addEventListener(eventName, value);
                 } else if (key === 'key') {
@@ -120,7 +127,7 @@ const AtomicVDom = (function() {
     function updateDOM(parent, oldVNode, newVNode, index = 0) {
         // Если новый узел отсутствует - удаляем старый
         if (!newVNode) {
-            if (oldVNode && oldVNode.dom) {
+            if (oldVNode && oldVNode.dom && oldVNode.dom.parentNode === parent) {
                 parent.removeChild(oldVNode.dom);
             }
             return;
@@ -159,74 +166,43 @@ const AtomicVDom = (function() {
         // Обновляем атрибуты
         updateAttributes(oldVNode.dom, oldVNode.props || {}, newVNode.props || {});
         
-        // Обработка списков с ключами - это упрощенная версия
-        // В реальной реализации должен быть более сложный алгоритм с перестановками
         const oldChildren = oldVNode.children || [];
         const newChildren = newVNode.children || [];
-        
-        const oldKeyed = {}; // Отображение ключ -> старый узел
-        const newKeyed = {}; // Отображение ключ -> новый узел
-        
-        // Находим узлы с ключами
-        oldChildren.forEach((child, i) => {
-            if (child.key) {
-                oldKeyed[child.key] = child;
-            }
-        });
-        
-        newChildren.forEach((child, i) => {
-            if (child.key) {
-                newKeyed[child.key] = child;
-            }
-        });
-        
-        // Пытаемся обновить и перестановить узлы с ключами
-        let lastIndex = 0; // Отслеживаем последний индекс перемещенного узла
+        const container = oldVNode.dom;
+        const used = new Set();
         
         newChildren.forEach((newChild, i) => {
-            const key = newChild.key;
+            let oldChild = null;
             
-            // Если у нового узла есть ключ, ищем соответствующий старый узел
-            if (key) {
-                const oldChild = oldKeyed[key];
+            if (newChild.key !== null && newChild.key !== undefined) {
+                oldChild = oldChildren.find(child => 
+                    !used.has(child) && String(child.key) === String(newChild.key)
+                ) || null;
+            } else if (oldChildren[i] && !used.has(oldChildren[i]) &&
+                       (oldChildren[i].key === null || oldChildren[i].key === undefined)) {
+                oldChild = oldChildren[i];
+            }
+            
+            if (oldChild) {
+                used.add(oldChild);
+                updateDOM(container, oldChild, newChild, i);
                 
-                if (oldChild) {
-                    // Обновляем существующий узел
-                    updateDOM(oldVNode.dom, oldChild, newChild);
-                    
-                    // Проверяем, нужно ли перемещать узел
-                    const oldIndex = oldChildren.indexOf(oldChild);
-                    if (oldIndex < lastIndex) {
-                        // Перемещаем узел вперед
-                        oldVNode.dom.appendChild(oldChild.dom);
-                    } else {
-                        lastIndex = oldIndex;
-                    }
-                } else {
-                    // Создаем новый узел, если не нашли старый с таким ключом
-                    const newElement = createDOMElement(newChild);
-                    if (i < oldChildren.length) {
-                        oldVNode.dom.insertBefore(newElement, oldVNode.dom.childNodes[i]);
-                    } else {
-                        oldVNode.dom.appendChild(newElement);
-                    }
+                // Восстанавливаем порядок после перестановки
+                const reference = container.childNodes[i] || null;
+                if (oldChild.dom !== reference) {
+                    container.insertBefore(oldChild.dom, reference);
                 }
             } else {
-                // Для узлов без ключей используем стандартную обработку
-                updateDOM(
-                    oldVNode.dom,
-                    oldChildren[i],
-                    newChild,
-                    i
-                );
+                const newElement = createDOMElement(newChild);
+                const reference = container.childNodes[i] || null;
+                container.insertBefore(newElement, reference);
             }
         });
         
-        // Удаляем ненужные старые узлы
+        // Удаляем старые узлы, которых нет в новом дереве
         oldChildren.forEach(oldChild => {
-            const hasNewKeyedMatch = oldChild.key && newKeyed[oldChild.key];
-            if (!hasNewKeyedMatch && oldChildren.length > newChildren.length) {
-                oldVNode.dom.removeChild(oldChild.dom);
+            if (!used.has(oldChild) && oldChild.dom && oldChild.dom.parentNode === container) {
+                container.removeChild(oldChild.dom);
             }
         });
     }
@@ -239,7 +215,7 @@ const AtomicVDom = (function() {
         // Удаляем старые атрибуты, которых нет в новом узле
         for (const [key, value] of Object.entries(oldProps)) {
             if (!(key in newProps)) {
-                if (key.startsWith('on')) {
+                if (key.startsWith('on') && typeof value === 'function') {
                     const eventName = key.substring(2).toLowerCase();
                     element.removeEventListener(eventName, value);
                 } else if (isSvg && key.startsWith('xlink:')) {
@@ -258,14 +234,17 @@ const AtomicVDom = (function() {
             if (oldProps[key] !== value) {
                 if (key.startsWith('on')) {
                     const eventName = key.substring(2).toLowerCase();
-                    if (oldProps[key]) {
-                        element.removeEventListener(eventName, oldProps[key]);
+                    if (typeof value !== 'function') {
+                        element.setAttribute(key, value);
+                    } else {
+                        if (typeof oldProps[key] === 'function') {
+                            element.removeEventListener(eventName, oldProps[key]);
+                        }
+                        element.addEventListener(eventName, value);
                     }
-                    element.addEventListener(eventName, value);
                 } else if (isSvg && key.startsWith('xlink:')) {
                     // SVG-специфичные атрибуты с неймспейсом
-                    element.setAttributeNS('http://www.w3.org/1999/xlink', 
-                        key.replace('xlink:', ''), value);
+                    element.setAttributeNS('http://www.w3.org/1999/xlink', key, value);
                 } else {
                     // Обработка булевых атрибутов
                     if (value === true) {

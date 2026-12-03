@@ -273,7 +273,7 @@ const AtomicDevTools = (function() {
         function updateComponentList() {
             componentList.innerHTML = '';
             
-            const components = window.AtomicReact && typeof AtomicReact.getComponents === 'function' 
+            const components = typeof AtomicReact !== 'undefined' && typeof AtomicReact.getComponents === 'function' 
                 ? AtomicReact.getComponents() 
                 : {};
                 
@@ -303,7 +303,7 @@ const AtomicDevTools = (function() {
         function updateComponentInfo() {
             if (!selectedComponentId) return;
             
-            const component = window.AtomicReact && typeof AtomicReact.getComponent === 'function' 
+            const component = typeof AtomicReact !== 'undefined' && typeof AtomicReact.getComponent === 'function' 
                 ? AtomicReact.getComponent(selectedComponentId) 
                 : null;
                 
@@ -322,7 +322,7 @@ const AtomicDevTools = (function() {
                 return;
             }
             
-            const component = window.AtomicReact && typeof AtomicReact.getComponent === 'function' 
+            const component = typeof AtomicReact !== 'undefined' && typeof AtomicReact.getComponent === 'function' 
                 ? AtomicReact.getComponent(selectedComponentId) 
                 : null;
                 
@@ -563,7 +563,7 @@ const AtomicDevTools = (function() {
     
     // Перехватываем обновления компонентов для отслеживания изменений
     function patchComponentUpdates() {
-        if (!window.AtomicReact) return;
+        if (typeof AtomicReact === 'undefined') return;
         
         // Сохраняем оригинальный метод setState
         const originalSetState = AtomicReact.Component.prototype.setState;
@@ -615,7 +615,7 @@ const AtomicDevTools = (function() {
 })();
 
 // Автоматическая инициализация в режиме разработки
-if (process.env.NODE_ENV !== 'production') {
+if (typeof process === 'undefined' || process.env.NODE_ENV !== 'production') {
     document.addEventListener('DOMContentLoaded', () => {
         AtomicDevTools.init();
     });

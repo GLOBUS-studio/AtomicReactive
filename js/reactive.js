@@ -31,6 +31,7 @@ const AtomicReactive = (function() {
         if (!effects) return;
         
         effects.forEach(effect => {
+            if (effect.active === false) return;
             if (effect.scheduler) {
                 effect.scheduler();
             } else {
@@ -44,24 +45,28 @@ const AtomicReactive = (function() {
         // Кеш для вычисленного значения
         let value;
         let dirty = true;
+        let computedObj = null;
         
-        // Эффект, запускающийся при изменении зависимостей
+        // Эффект пересчитывает значение и сообщает подписчикам об изменении.
+        // lazy: вычисление запускается только при чтении .value.
         const effect = effectWrap(() => {
-            dirty = true;
-            // Уведомление подписчиков, что значение изменилось
-            trigger(computedObj, 'value');
+            value = getter();
+            dirty = false;
+        }, {
+            lazy: true,
+            scheduler: () => {
+                dirty = true;
+                if (computedObj) {
+                    trigger(computedObj, 'value');
+                }
+            }
         });
         
-        // Обработка чтения и обновления вычисляемого значения
-        const computedObj = {
+        computedObj = {
             // Получение вычисленного значения с отслеживанием зависимостей
             get value() {
                 if (dirty) {
-                    const previousEffect = currentEffect;
-                    currentEffect = effect;
-                    value = getter();
-                    currentEffect = previousEffect;
-                    dirty = false;
+                    effect();
                 }
                 track(computedObj, 'value');
                 return value;
@@ -74,12 +79,21 @@ const AtomicReactive = (function() {
     // Обертка для функции эффекта
     function effectWrap(fn, options = {}) {
         const effect = function() {
+            if (effect.active === false) return;
+            const previousEffect = currentEffect;
             currentEffect = effect;
-            fn();
-            currentEffect = null;
+            try {
+                return fn();
+            } finally {
+                currentEffect = previousEffect;
+            }
         };
         
         effect.scheduler = options.scheduler;
+        effect.active = true;
+        effect.stop = function() {
+            effect.active = false;
+        };
         
         if (!options.lazy) {
             effect();
@@ -91,6 +105,11 @@ const AtomicReactive = (function() {
     // Создание наблюдаемого объекта с глубокой реактивностью
     function reactive(target) {
         if (typeof target !== 'object' || target === null) {
+            return target;
+        }
+        
+        // Date/RegExp/Map/Set и DOM-узлы нельзя оборачивать в Proxy
+        if (!Array.isArray(target) && Object.prototype.toString.call(target) !== '[object Object]') {
             return target;
         }
         
@@ -131,6 +150,11 @@ const AtomicReactive = (function() {
                 // Запускаем эффекты для измененного свойства
                 trigger(target, key);
                 
+                // push/pop меняют index и length: length-эффекты тоже нужно уведомить
+                if (Array.isArray(target) && key !== 'length' && /^\d+$/.test(String(key))) {
+                    trigger(target, 'length');
+                }
+                
                 return result;
             },
             
@@ -170,7 +194,6 @@ const AtomicReactive = (function() {
     // Отслеживание изменений и выполнение функции при изменении
     function watch(source, callback, options = {}) {
         let getter;
-        let oldValue;
         
         // Определение источника данных
         if (typeof source === 'function') {
@@ -179,49 +202,51 @@ const AtomicReactive = (function() {
             getter = () => traverse(source);
         }
         
-        // Функция очистки для предыдущего эффекта
-        let cleanup;
+        // Функция очистки предыдущего эффекта
+        let cleanup = null;
+        const onCleanup = (fn) => {
+            cleanup = fn;
+        };
+        
+        // Эффект нужен только для сбора зависимостей.
+        // Сам колбек вызывается из scheduler при изменении зависимости.
+        let job = null;
+        const effect = effectWrap(() => getter(), {
+            lazy: true,
+            scheduler: () => {
+                if (job) job();
+            }
+        });
+        
+        let oldValue;
         
         // Функция для вызова колбека с новым значением
-        const job = () => {
+        job = () => {
             const newValue = getter();
             
             if (cleanup) {
                 cleanup();
+                cleanup = null;
             }
             
-            if (options.onCleanup) {
-                cleanup = callback(newValue, oldValue, options.onCleanup);
-            } else {
-                callback(newValue, oldValue);
-            }
-            
+            callback(newValue, oldValue, onCleanup);
             oldValue = newValue;
         };
         
-        // Создаем эффект для отслеживания изменений
-        const effect = effectWrap(() => {
-            const newValue = getter();
-            if (options.deep) {
-                oldValue = newValue;
-            } else {
-                oldValue = JSON.parse(JSON.stringify(newValue));
-            }
-        }, {
-            lazy: true,
-            scheduler: job
-        });
+        // Первый запуск собирает зависимости и запоминает старое значение.
+        oldValue = effect();
         
         // Немедленное выполнение, если указан флаг immediate
         if (options.immediate) {
             job();
-        } else {
-            oldValue = getter();
         }
         
         return () => {
-            if (cleanup) cleanup();
-            // Имплементация отмены отслеживания
+            effect.stop();
+            if (cleanup) {
+                cleanup();
+                cleanup = null;
+            }
         };
     }
     

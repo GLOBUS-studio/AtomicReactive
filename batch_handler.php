@@ -1,7 +1,7 @@
 <?php
-require_once 'AtomicReact.php';
-require_once 'php-handlers.php';
-require_once 'auth.php';
+require_once __DIR__ . '/AtomicReact.php';
+require_once __DIR__ . '/php-handlers.php';
+require_once __DIR__ . '/auth.php';
 
 // Проверка метода запроса
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -11,8 +11,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-// Проверка авторизации - улучшаем безопасность по умолчанию
-$requiresAuth = true; // Изменено на true для обеспечения безопасности по умолчанию
+// Проверка авторизации - безопасность по умолчанию
+$requiresAuth = true;
+$enableCsrf = true;
+$batchLimit = 20;
+$usersFile = __DIR__ . '/config/users.json';
 
 // Путь к файлу конфигурации для проверки отключения безопасности
 $configFile = __DIR__ . '/config/security.php';
@@ -21,16 +24,31 @@ if (file_exists($configFile)) {
     if (isset($securityConfig['requireAuth'])) {
         $requiresAuth = $securityConfig['requireAuth'];
     }
+    if (isset($securityConfig['enableCsrf'])) {
+        $enableCsrf = $securityConfig['enableCsrf'];
+    }
+    if (isset($securityConfig['batchLimit'])) {
+        $batchLimit = (int) $securityConfig['batchLimit'];
+    }
+    if (isset($securityConfig['auth']['usersFile'])) {
+        $usersFile = $securityConfig['auth']['usersFile'];
+    }
 }
 
 if ($requiresAuth) {
     try {
         // Инициализация авторизации
-        AtomicAuth::init(['usersFile' => __DIR__ . '/config/users.json']);
+        AtomicAuth::init(['usersFile' => $usersFile]);
         
         // Проверка токена
         $headers = AtomicReact::getAllHeaders();
-        $token = $headers['Authorization'] ?? '';
+        $token = '';
+        foreach ($headers as $name => $value) {
+            if (strcasecmp($name, 'Authorization') === 0) {
+                $token = $value;
+                break;
+            }
+        }
         
         // Удаляем префикс Bearer, если он есть
         if (strpos($token, 'Bearer ') === 0) {
@@ -43,7 +61,7 @@ if ($requiresAuth) {
             echo json_encode(['error' => 'Unauthorized access']);
             exit;
         }
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
         header('HTTP/1.1 500 Internal Server Error');
         header('Content-Type: application/json');
         echo json_encode(['error' => $e->getMessage()]);
@@ -63,7 +81,7 @@ if (!$requestData) {
 }
 
 // Проверяем CSRF-токен, если аутентификация не требуется
-if (!$requiresAuth) {
+if (!$requiresAuth && $enableCsrf) {
     try {
         AtomicReact::verifyCsrfToken($requestData);
     } catch (Exception $e) {
@@ -78,7 +96,6 @@ if (!$requiresAuth) {
 $isBatch = isset($requestData['batch']) && is_array($requestData['batch']);
 
 // Устанавливаем лимиты для предотвращения DoS-атак
-$batchLimit = 20; // Максимальное количество запросов в пакете
 if ($isBatch && count($requestData['batch']) > $batchLimit) {
     header('HTTP/1.1 400 Bad Request');
     header('Content-Type: application/json');
@@ -91,14 +108,14 @@ header('Content-Type: application/json');
 try {
     if ($isBatch) {
         // Пакетный запрос
-        $results = AtomicPHPHandler::executeBatch($requestData['batch']);
+        $results = AtomicPHPHandler::executeBatch($requestData['batch'], $batchLimit);
         echo json_encode(['results' => $results]);
     } else {
         // Одиночный запрос, обрабатываем стандартным способом
         $result = AtomicReact::handleAjaxRequest();
         echo json_encode($result);
     }
-} catch (Exception $e) {
+} catch (Throwable $e) {
     // Логирование ошибки серверной стороны
     error_log("AtomicReact Error: " . $e->getMessage());
     

@@ -168,11 +168,11 @@ AtomicReact.defineComponent({
     template: `
         <div class="todo-list-container">
             <div v-if="state.loading" class="loader">Загрузка...</div>
-            <div v-else-if="state.error" class="error-message">{{ state.error }}</div>
-            <div v-else-if="filteredTodos.length === 0" class="empty-message">
+            <div v-if="!state.loading && state.error" class="error-message">{{ state.error }}</div>
+            <div v-if="!state.loading && !state.error && filteredTodos.length === 0" class="empty-message">
                 {{ emptyMessage }}
             </div>
-            <transition-group name="todo" tag="ul" class="todo-list" v-else>
+            <transition-group v-if="!state.loading && !state.error && filteredTodos.length > 0" name="todo" tag="ul" class="todo-list">
                 <li v-for="todo in filteredTodos" 
                     :key="todo.id" 
                     class="todo-item"
@@ -196,7 +196,26 @@ AtomicReact.defineComponent({
     data() {
         return {
             // Связь с глобальным хранилищем
-            ...todoStore.state
+            ...todoStore.getState(),
+            
+            // Вычисляемые свойства хранятся в state: так они реактивны
+            get filteredTodos() {
+                const filter = this.filter;
+                if (filter === 'active') {
+                    return this.todos.filter(todo => !todo.completed);
+                }
+                if (filter === 'completed') {
+                    return this.todos.filter(todo => todo.completed);
+                }
+                return this.todos;
+            },
+            
+            get emptyMessage() {
+                const filter = this.filter;
+                if (filter === 'active') return 'Нет активных задач';
+                if (filter === 'completed') return 'Нет завершенных задач';
+                return 'Список задач пуст';
+            }
         };
     },
     methods: {
@@ -216,32 +235,6 @@ AtomicReact.defineComponent({
                 date = new Date(date);
             }
             return AtomicI18n.formatDate(date, { day: '2-digit', month: 'short' });
-        },
-        
-        // Вычисляемое свойство - фильтрация задач
-        get filteredTodos() {
-            const filter = this.state.filter;
-            
-            if (filter === 'active') {
-                return this.state.todos.filter(todo => !todo.completed);
-            } else if (filter === 'completed') {
-                return this.state.todos.filter(todo => todo.completed);
-            }
-            
-            return this.state.todos;
-        },
-        
-        // Вычисляемое свойство - сообщение при пустом списке
-        get emptyMessage() {
-            const filter = this.state.filter;
-            
-            if (filter === 'active') {
-                return 'Нет активных задач';
-            } else if (filter === 'completed') {
-                return 'Нет завершенных задач';
-            }
-            
-            return 'Список задач пуст';
         }
     },
     lifecycle: {
@@ -249,7 +242,7 @@ AtomicReact.defineComponent({
             // Подписываемся на изменения хранилища
             this.unsubscribe = todoStore.subscribe(() => {
                 // Обновляем локальное состояние из хранилища
-                this.setState(todoStore.state);
+                this.setState(todoStore.getState());
             });
             
             // Загружаем задачи при первой загрузке
@@ -436,7 +429,7 @@ document.addEventListener('DOMContentLoaded', () => {
     todoApp.mount('#app-root');
     
     // Включаем инструменты разработчика в режиме разработки
-    if (process.env.NODE_ENV !== 'production') {
+    if (typeof process === 'undefined' || process.env.NODE_ENV !== 'production') {
         AtomicDevTools.init();
     }
 });

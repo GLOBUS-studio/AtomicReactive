@@ -85,7 +85,7 @@ const AtomicLifecycle = (function() {
                 
                 // Отслеживаем изменения состояния с устранением дребезга
                 let updateTimeout = null;
-                AtomicReactive.watch(
+                component._stateUnwatch = AtomicReactive.watch(
                     component.state, 
                     () => {
                         // Устраняем дребезг обновления для частых изменений
@@ -215,6 +215,12 @@ const AtomicLifecycle = (function() {
             component.lifecycle.beforeDestroy.call(component);
         }
         
+        // Отписываемся от реактивного состояния
+        if (typeof component._stateUnwatch === 'function') {
+            component._stateUnwatch();
+            component._stateUnwatch = null;
+        }
+        
         // Удаляем компонент из DOM
         if (component.element && component.element.parentNode) {
             component.element.parentNode.removeChild(component.element);
@@ -225,7 +231,9 @@ const AtomicLifecycle = (function() {
         component._vNode = null;
         
         // Удаляем компонент из хранилища компонентов
-        delete AtomicReact.components[component.id];
+        if (typeof AtomicReact !== 'undefined' && AtomicReact.components) {
+            delete AtomicReact.components[component.id];
+        }
         
         // Вызываем хук destroyed
         if (component.lifecycle.destroyed) {

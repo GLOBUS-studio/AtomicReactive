@@ -68,21 +68,16 @@ class AtomicAuth {
             
             // Проверяем формат данных
             if (is_array($encryptedTokens)) {
-                // Расшифровываем токены, если они были зашифрованы
-                if (isset($encryptedTokens['encrypted']) && $encryptedTokens['encrypted'] === true) {
-                    try {
-                        // Расшифровка токенов (упрощенный пример)
-                        // В реальном приложении используйте надежное шифрование
-                        $tokenData = $encryptedTokens['data'] ?? '{}';
-                        self::$authTokens = json_decode($tokenData, true) ?? [];
-                    } catch (Exception $e) {
-                        error_log('Error decrypting auth tokens: ' . $e->getMessage());
-                        self::$authTokens = [];
-                    }
-                } else {
-                    // Обратная совместимость со старым форматом
-                    self::$authTokens = $encryptedTokens;
+                // Поддерживаем и новый формат-обёртку, и старый сырой map.
+                $tokenData = array_key_exists('data', $encryptedTokens)
+                    ? $encryptedTokens['data']
+                    : $encryptedTokens;
+                
+                if (is_string($tokenData)) {
+                    $tokenData = json_decode($tokenData, true);
                 }
+                
+                self::$authTokens = is_array($tokenData) ? $tokenData : [];
                 
                 // Очистка просроченных токенов
                 self::cleanExpiredTokens();
@@ -106,10 +101,9 @@ class AtomicAuth {
      * Защищенное сохранение токенов в сессию
      */
     private static function saveTokensToSession() {
-        // В реальном приложении здесь должно быть шифрование данных
         $_SESSION['atomic_auth'] = [
-            'encrypted' => false, // В продакшене установите true и реализуйте шифрование
-            'data' => json_encode(self::$authTokens),
+            'encrypted' => false,
+            'data' => self::$authTokens,
             'updated' => time()
         ];
     }
@@ -229,7 +223,7 @@ class AtomicAuth {
         // Удаление токена, если он существует
         if (isset(self::$authTokens[$token])) {
             unset(self::$authTokens[$token]);
-            $_SESSION['atomic_auth'] = self::$authTokens;
+            self::saveTokensToSession();
             return true;
         }
         
@@ -256,10 +250,10 @@ class AtomicAuth {
         $tokenData = self::$authTokens[$token];
         
         // Проверка срока действия токена
-        if ($tokenData['expires'] < time()) {
+        if (($tokenData['expires'] ?? 0) < time()) {
             // Токен просрочен, удаляем его
             unset(self::$authTokens[$token]);
-            $_SESSION['atomic_auth'] = self::$authTokens;
+            self::saveTokensToSession();
             return false;
         }
         
@@ -282,8 +276,16 @@ class AtomicAuth {
         
         // Если токен не указан, берем его из заголовка запроса
         if ($token === null) {
-            $headers = getallheaders();
-            $token = $headers['Authorization'] ?? '';
+            $headers = function_exists('getallheaders')
+                ? getallheaders()
+                : (class_exists('AtomicReact') ? AtomicReact::getAllHeaders() : []);
+            $token = '';
+            foreach ($headers as $name => $value) {
+                if (strcasecmp($name, 'Authorization') === 0) {
+                    $token = $value;
+                    break;
+                }
+            }
             
             // Удаляем префикс Bearer, если он есть
             if (strpos($token, 'Bearer ') === 0) {
@@ -297,13 +299,10 @@ class AtomicAuth {
             return false;
         }
         
-        // Проверка наличия требуемого разрешения
-        if (in_array($permission, $tokenData['roles'])) {
-            return true;
-        }
+        $roles = $tokenData['roles'] ?? [];
         
-        // Проверка наличия роли администратора
-        if (in_array('admin', $tokenData['roles'])) {
+        // Проверка наличия требуемого разрешения или роли администратора
+        if (in_array($permission, $roles) || in_array('admin', $roles)) {
             return true;
         }
         

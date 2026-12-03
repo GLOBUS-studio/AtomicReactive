@@ -127,7 +127,7 @@ class AtomicPHPHandler {
                                 'error' => 'Method name not specified',
                                 'status' => 400
                             ];
-                            continue;
+                            continue 2;
                         }
                         
                         try {

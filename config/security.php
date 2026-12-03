@@ -52,7 +52,10 @@ return [
         'X-Frame-Options' => 'SAMEORIGIN',
         'X-XSS-Protection' => '1; mode=block',
         'Referrer-Policy' => 'strict-origin-when-cross-origin',
-        'Content-Security-Policy' => "default-src 'self'; script-src 'self' 'unsafe-inline'"
+        // Runtime-компиляция шаблонов использует new Function().
+        // Без 'unsafe-eval' шаблоны не выполнятся; для строгого CSP нужен
+        // предварительно собранный render-функционал.
+        'Content-Security-Policy' => "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'"
     ],
     
     // Логирование событий безопасности

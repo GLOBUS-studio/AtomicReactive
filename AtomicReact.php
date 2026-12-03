@@ -69,8 +69,12 @@ class AtomicComponent {
             $jsMethodsCode .= "'{$method}': {$code},";
         }
         
-        // Сериализуем состояние для гидратации
-        $serializedState = json_encode($this->state);
+        // Сериализуем состояние для гидратации.
+        // JSON_HEX_TAG не дает </script> закрыть inline-скрипт.
+        $serializedState = json_encode(
+            $this->state,
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+        );
         
         return "<script>
             document.addEventListener('DOMContentLoaded', function() {
@@ -231,7 +235,7 @@ class AtomicReact {
      * @param array $data Данные запроса
      * @throws Exception Если токен недействителен
      */
-    private static function verifyCsrfToken($data) {
+    public static function verifyCsrfToken($data) {
         // Пропускаем проверку, если CSRF-защита отключена
         if (defined('ATOMIC_DISABLE_CSRF') && ATOMIC_DISABLE_CSRF) {
             return;
@@ -240,10 +244,15 @@ class AtomicReact {
         // Проверяем наличие CSRF-токена
         $csrfToken = $data['csrf_token'] ?? null;
         
-        // Если токен отсутствует, проверяем заголовок
+        // Если токен отсутствует, проверяем заголовок (без учета регистра)
         if (!$csrfToken) {
             $headers = self::getAllHeaders();
-            $csrfToken = $headers['X-CSRF-Token'] ?? null;
+            foreach ($headers as $name => $value) {
+                if (strcasecmp($name, 'X-CSRF-Token') === 0) {
+                    $csrfToken = $value;
+                    break;
+                }
+            }
         }
         
         // Если сессия не активна, стартуем её
@@ -251,9 +260,9 @@ class AtomicReact {
             session_start();
         }
         
-        // Проверяем токен
+        // Проверяем токен (hash_equals защищает от timing-атак)
         if (!$csrfToken || !isset($_SESSION['atomic_csrf_token']) || 
-            $csrfToken !== $_SESSION['atomic_csrf_token']) {
+            !hash_equals($_SESSION['atomic_csrf_token'], (string) $csrfToken)) {
             
             throw new Exception('Invalid CSRF token');
         }
@@ -319,44 +328,49 @@ class AtomicReact {
         return true;
     }
 
+    // Базовые модули всегда идут до atomic.js: atomic.js кэширует их при старте.
+    private static function renderBaseScripts() {
+        $baseUrl = self::getBaseUrl();
+        return [
+            "<script src='{$baseUrl}/js/virtual-dom.js'></script>",
+            "<script src='{$baseUrl}/js/reactive.js'></script>",
+            "<script src='{$baseUrl}/js/component-lifecycle.js'></script>",
+            "<script src='{$baseUrl}/js/client-renderer.js'></script>"
+        ];
+    }
+    
     // Метод для включения модулей с использованием URL вместо пути
     public static function renderClientLib() {
         $baseUrl = self::getBaseUrl();
-        return "
-            <script src='{$baseUrl}/js/atomic.js'></script>
-            <script src='{$baseUrl}/js/virtual-dom.js'></script>
-            <script src='{$baseUrl}/js/component-lifecycle.js'></script>
-            <script src='{$baseUrl}/js/client-renderer.js'></script>
-        ";
+        $scripts = self::renderBaseScripts();
+        $scripts[] = "<script src='{$baseUrl}/js/atomic.js'></script>";
+        return implode("\n", $scripts);
     }
     
     // Метод для включения всех модулей фреймворка
     public static function renderFullLib() {
         $baseUrl = self::getBaseUrl();
-        return "
-            <script src='{$baseUrl}/js/atomic.js'></script>
-            <script src='{$baseUrl}/js/virtual-dom.js'></script>
-            <script src='{$baseUrl}/js/component-lifecycle.js'></script>
-            <script src='{$baseUrl}/js/client-renderer.js'></script>
-            <script src='{$baseUrl}/js/state-management.js'></script>
-            <script src='{$baseUrl}/js/router.js'></script>
-            <script src='{$baseUrl}/js/i18n.js'></script>
-            <script src='{$baseUrl}/js/styles.js'></script>
-            <script src='{$baseUrl}/js/animations.js'></script>
-            <script src='{$baseUrl}/js/form-binding.js'></script>
-            <script src='{$baseUrl}/js/hydration.js'></script>
-        ";
+        $scripts = self::renderBaseScripts();
+        $modules = [
+            'state-management.js',
+            'router.js',
+            'i18n.js',
+            'styles.js',
+            'animations.js',
+            'form-binding.js',
+            'hydration.js'
+        ];
+        foreach ($modules as $module) {
+            $scripts[] = "<script src='{$baseUrl}/js/{$module}'></script>";
+        }
+        $scripts[] = "<script src='{$baseUrl}/js/atomic.js'></script>";
+        return implode("\n", $scripts);
     }
     
     // Метод для включения только необходимых модулей
     public static function renderModules($modules = []) {
         $baseUrl = self::getBaseUrl();
-        $scripts = [
-            "<script src='{$baseUrl}/js/atomic.js'></script>",
-            "<script src='{$baseUrl}/js/virtual-dom.js'></script>",
-            "<script src='{$baseUrl}/js/component-lifecycle.js'></script>",
-            "<script src='{$baseUrl}/js/client-renderer.js'></script>"
-        ];
+        $scripts = self::renderBaseScripts();
         
         $availableModules = [
             'store' => 'state-management.js',
@@ -374,6 +388,9 @@ class AtomicReact {
                 $scripts[] = "<script src='{$baseUrl}/js/{$availableModules[$module]}'></script>";
             }
         }
+        
+        // atomic.js подключается последним, чтобы увидеть все модули
+        $scripts[] = "<script src='{$baseUrl}/js/atomic.js'></script>";
         
         return implode("\n", $scripts);
     }

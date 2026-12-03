@@ -9,7 +9,17 @@ const AtomicStore = (function() {
         const subscribers = [];
         
         // Внутреннее состояние хранилища
-        let state = JSON.parse(JSON.stringify(initialState));
+        function cloneState(value) {
+            try {
+                return typeof structuredClone === 'function'
+                    ? structuredClone(value)
+                    : JSON.parse(JSON.stringify(value));
+            } catch (e) {
+                return { ...value };
+            }
+        }
+        
+        let state = cloneState(initialState);
         
         // Применение мутации
         function commit(type, payload) {
@@ -60,7 +70,7 @@ const AtomicStore = (function() {
         
         // Полная замена состояния
         function replaceState(newState) {
-            state = JSON.parse(JSON.stringify(newState));
+            state = cloneState(newState);
             notifySubscribers();
         }
         

@@ -24,13 +24,13 @@ const AtomicTemplateParser = (function() {
     // Рекурсивная обработка узла и его детей
     function processNode(node, component) {
         // Обрабатываем текстовый узел (интерполяция)
-        if (node.nodeType === Node.TEXT_NODE) {
+        if (node.nodeType === 3) {
             processTextNode(node);
             return;
         }
         
         // Если не элемент, пропускаем
-        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        if (node.nodeType !== 1) return;
         
         // Не обрабатываем скрипты и стили
         if (['SCRIPT', 'STYLE'].includes(node.tagName)) return;

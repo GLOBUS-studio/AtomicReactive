@@ -2,7 +2,7 @@
 
 AtomicReactive - это легковесный фреймворк для создания реактивных пользовательских интерфейсов без зависимостей от Node.js и других тяжелых библиотек. Фреймворк предоставляет реактивную архитектуру, работающую напрямую с PHP бэкендом.
 
-![AtomicReactive Logo](docs/images/logo.png)
+Главный API — `AtomicReact` (`js/atomic.js`). `AtomicReactive` — только примитивы реактивности из `js/reactive.js`.
 
 ## Особенности
 
@@ -27,20 +27,26 @@ AtomicReactive - это легковесный фреймворк для соз�
 
 ```bash
 # Клонирование репозитория
-git clonehttps://github.com/GLOBUS-studio/AtomicReactive.git
+git clone https://github.com/GLOBUS-studio/AtomicReactive.git
 ```
 
 Подключите фреймворк в HTML:
 
 ```html
+<script src="js/virtual-dom.js"></script>
+<script src="js/reactive.js"></script>
+<script src="js/component-lifecycle.js"></script>
+<script src="js/client-renderer.js"></script>
 <script src="js/atomic.js"></script>
 ```
+
+Модули подключаются до `atomic.js`: при старте он кэширует `AtomicVDom`, `AtomicRenderer` и `AtomicLifecycle`.
 
 Подключите PHP часть в своем проекте:
 
 ```php
 <?php
-require_once 'php/AtomicReactive.php';
+require_once 'AtomicReact.php';
 ```
 
 ## Быстрый старт
@@ -52,6 +58,10 @@ require_once 'php/AtomicReactive.php';
 <html>
 <head>
     <title>AtomicReactive App</title>
+    <script src="js/virtual-dom.js"></script>
+    <script src="js/reactive.js"></script>
+    <script src="js/component-lifecycle.js"></script>
+    <script src="js/client-renderer.js"></script>
     <script src="js/atomic.js"></script>
 </head>
 <body>
@@ -67,7 +77,7 @@ require_once 'php/AtomicReactive.php';
 
 ```javascript
 // Определение компонента
-AtomicReactive.defineComponent({
+AtomicReact.defineComponent({
     id: 'counter',
     template: `
         <div class="counter">
@@ -91,7 +101,7 @@ AtomicReactive.defineComponent({
 
 // Монтирование компонента
 document.addEventListener('DOMContentLoaded', () => {
-    AtomicReactive.mount('counter', '#app');
+    AtomicReact.mount('counter', '#app');
 });
 ```
 
@@ -114,6 +124,10 @@ $usersJson = json_encode($users);
 <html>
 <head>
     <title>AtomicReactive с PHP</title>
+    <script src="js/virtual-dom.js"></script>
+    <script src="js/reactive.js"></script>
+    <script src="js/component-lifecycle.js"></script>
+    <script src="js/client-renderer.js"></script>
     <script src="js/atomic.js"></script>
 </head>
 <body>
@@ -123,13 +137,13 @@ $usersJson = json_encode($users);
         const users = <?= $usersJson ?>;
         
         // Определяем компонент
-        AtomicReactive.defineComponent({
+        AtomicReact.defineComponent({
             id: 'user-list',
             template: `
                 <div class="user-list">
                     <h2>Список пользователей</h2>
                     <ul>
-                        <li v-for="user in state.users" key="user.id">
+                        <li v-for="user in state.users" :key="user.id">
                             {{ user.name }}
                         </li>
                     </ul>
@@ -141,7 +155,7 @@ $usersJson = json_encode($users);
         });
         
         // Монтируем компонент
-        AtomicReactive.mount('user-list', '#app');
+        AtomicReact.mount('user-list', '#app');
     </script>
 </body>
 </html>
@@ -153,7 +167,7 @@ AtomicReactive тесно интегрируется с PHP через спец�
 
 ```php
 <?php
-require_once 'AtomicReactive.php';
+require_once 'AtomicReact.php';
 
 // Создание компонента на PHP стороне
 class UserComponent extends AtomicComponent {
@@ -205,7 +219,7 @@ echo $userComponent->toHTML();
 
 ```javascript
 // Создание хранилища
-const store = AtomicReactive.createStore({
+const store = AtomicReact.createStore({
     state: {
         count: 0,
         todos: []
@@ -228,7 +242,7 @@ const store = AtomicReactive.createStore({
 });
 
 // Использование хранилища в компоненте
-AtomicReactive.defineComponent({
+AtomicReact.defineComponent({
     id: 'counter-with-store',
     template: `
         <div>
@@ -238,7 +252,7 @@ AtomicReactive.defineComponent({
     `,
     data() {
         return {
-            count: store.state.count
+            count: store.getState().count
         };
     },
     methods: {
@@ -249,7 +263,7 @@ AtomicReactive.defineComponent({
     lifecycle: {
         mounted() {
             this.unsubscribe = store.subscribe(() => {
-                this.setState({ count: store.state.count });
+                this.setState({ count: store.getState().count });
             });
         },
         beforeDestroy() {
@@ -263,7 +277,7 @@ AtomicReactive.defineComponent({
 
 ```javascript
 // Настройка маршрутизатора
-const router = AtomicReactive.createRouter({
+const router = AtomicReact.createRouter({
     mode: 'history', // или 'hash'
     routes: [
         { path: '/', component: 'home-page' },
@@ -274,7 +288,7 @@ const router = AtomicReactive.createRouter({
 });
 
 // Компонент со ссылками для навигации
-AtomicReactive.defineComponent({
+AtomicReact.defineComponent({
     id: 'navigation',
     template: `
         <nav>
@@ -290,7 +304,7 @@ AtomicReactive.defineComponent({
 });
 
 // Компонент для отображения содержимого текущего маршрута
-AtomicReactive.defineComponent({
+AtomicReact.defineComponent({
     id: 'router-view',
     template: `<div class="router-view"></div>`,
     lifecycle: {
@@ -304,7 +318,7 @@ AtomicReactive.defineComponent({
                 this.element.innerHTML = '';
                 
                 // Монтируем нужный компонент
-                const component = AtomicReactive.getComponent(componentId);
+                const component = AtomicReact.getComponent(componentId);
                 
                 // Передаем параметры маршрута
                 component.setState({ params: route.params });
@@ -327,7 +341,7 @@ router.start();
 ## Работа с формами
 
 ```javascript
-AtomicReactive.defineComponent({
+AtomicReact.defineComponent({
     id: 'contact-form',
     template: `
         <form @submit.prevent="submitForm" class="contact-form">
@@ -438,7 +452,7 @@ AtomicReactive.defineComponent({
 AtomicReactive поддерживает изолированные стили для компонентов:
 
 ```javascript
-AtomicReactive.defineComponent({
+AtomicReact.defineComponent({
     id: 'styled-component',
     template: `
         <div class="styled-component">
@@ -480,7 +494,7 @@ AtomicReactive.defineComponent({
 ## Жизненный цикл компонентов
 
 ```javascript
-AtomicReactive.defineComponent({
+AtomicReact.defineComponent({
     id: 'lifecycle-demo',
     template: `
         <div class="lifecycle-component">

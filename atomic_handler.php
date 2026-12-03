@@ -1,5 +1,5 @@
 <?php
-require_once 'AtomicReact.php';
+require_once __DIR__ . '/AtomicReact.php';
 
 // Проверка метода запроса
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -25,13 +25,12 @@ header('Content-Type: application/json');
 try {
     $result = AtomicReact::handleAjaxRequest();
     echo json_encode($result);
-} catch (Exception $e) {
+} catch (Throwable $e) {
     // Логирование ошибки серверной стороны
     error_log("AtomicReact Error: " . $e->getMessage());
     
     // Отправка клиенту информации об ошибке
     echo json_encode([
-        'error' => 'Internal server error', 
-        'message' => $e->getMessage()
+        'error' => 'Internal server error'
     ]);
 }

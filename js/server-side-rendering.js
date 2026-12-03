@@ -126,10 +126,15 @@ const AtomicSSR = (function() {
     // Рендеринг шаблонной строки с данными (упрощенная версия)
     function renderTemplate(template, data) {
         try {
+            const keys = Object.keys(data || {}).filter(key => 
+                /^[A-Za-z_$][\w$]*$/.test(key)
+            );
+            const declarations = keys
+                .map(key => `const ${key} = data[${JSON.stringify(key)}];`)
+                .join('\n');
             const fn = new Function('data', `
-                with(data) {
-                    return \`${template}\`;
-                }
+                ${declarations}
+                return \`${template}\`;
             `);
             return fn(data);
         } catch (e) {
