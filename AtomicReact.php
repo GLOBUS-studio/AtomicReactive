@@ -430,7 +430,6 @@ class AtomicReact {
             'styles' => 'styles.js',
             'animations' => 'animations.js',
             'forms' => 'form-binding.js',
-            'devtools' => 'devtools.js',
             'hydration' => 'hydration.js'
         ];
 

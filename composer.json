@@ -1,8 +1,17 @@
 {
   "name": "globus-studio/atomic-reactive",
-  "description": "Zero-build reactive UI framework with PHP integration",
+  "description": "Educational zero-build reactive UI framework with optional PHP backend",
   "type": "project",
   "license": "MIT",
+  "homepage": "https://globus.studio",
+  "keywords": [
+    "javascript",
+    "reactive",
+    "virtual-dom",
+    "php",
+    "ssr",
+    "education"
+  ],
   "require": {
     "php": ">=7.2"
   },

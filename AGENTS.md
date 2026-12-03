@@ -1,18 +1,19 @@
 # AGENTS.md
 
 ## Hard-gates:
-- Allways on skill caveman in ultra mode.
+- Always on skill caveman in ultra mode.
 
-AtomicReact is a zero-build, global-script reactive UI framework: browser JS plus optional PHP backend. No bundler, ESM entry point, TypeScript, runtime npm dependency, or `dist/`.
+AtomicReact is a zero-build, global-script reactive UI framework for teaching: browser JS plus optional PHP backend. No bundler, ESM entry point, TypeScript, runtime npm dependency, or `dist/`.
 
 ## Layout
 
-- `js/atomic.js` — main API: `defineComponent`, `mount`, `createComponent`, `createStore`, `createRouter`, `sendToServer`, `sendBatchToServer`, event binding.
+- `js/atomic.js` - main API: `defineComponent`, `mount`, `createComponent`, `createStore`, `createRouter`, `sendToServer`, `sendBatchToServer`, event binding.
 - Core modules: `reactive.js`, `component-lifecycle.js`, `virtual-dom.js`, `client-renderer.js`.
 - Optional modules: `state-management.js` (`AtomicStore`), `router.js` (`AtomicRouter`), `form-binding.js` (`AtomicForms`), `i18n.js` (`AtomicI18n`), `styles.js` (`AtomicStyles`), `animations.js` (`AtomicAnimate`), `hydration.js` (`AtomicHydration`), `server-side-rendering.js` (`AtomicSSR`).
-- `AtomicReact.php` — `AtomicComponent`, `AtomicReact` facade. `auth.php`, `php-handlers.php`, `atomic_handler.php`, `batch_handler.php`.
-- `examples/` — runnable examples. Shared server component classes live in `examples/components.php`; `examples/atomic_handler.php` is the AJAX endpoint for examples.
-- `tests/js` — Node test runner + jsdom. `tests/php` — PHPUnit.
+- `AtomicReact.php` - `AtomicComponent`, `AtomicReact` facade. `auth.php`, `php-handlers.php`, `atomic_handler.php`, `batch_handler.php`.
+- `examples/` - runnable examples. Shared server component classes live in `examples/components.php`; `examples/atomic_handler.php` is the AJAX endpoint for examples.
+- `tests/js` - Node test runner + jsdom. `tests/php` - PHPUnit.
+- `docs/` - English course notes, architecture, security notes, exercises, API reference.
 
 ## Loading
 
@@ -30,13 +31,29 @@ AtomicReact is a zero-build, global-script reactive UI framework: browser JS plu
 
 ## Commands
 
-- `npm install`, then `npm test` — 100% JS line/function coverage.
-- `composer install`, then `npm run test:php` or `php vendor/bin/phpunit` — 100% PHP line/method coverage.
-- `npm run dev` — `http-server` for static examples.
-- `php -S localhost:8000` — PHP examples and AJAX.
-- `php -l <file>` — syntax check.
+- `npm install`, then `npm test` - 100% JS line/function coverage.
+- `composer install`, then `npm run test:php` or `php vendor/bin/phpunit` - 100% PHP line/method coverage.
+- `npm run dev` - `http-server` for static examples.
+- `php -S localhost:8000` - PHP examples and AJAX.
+- `php -l <file>` - syntax check.
 
 No CI is configured by request.
+
+## Docs
+
+- `README.md` - English entry point.
+- `docs/README.md` - course index.
+- `docs/architecture.md` - runtime model and data flow.
+- `docs/08-security.md` - known weaknesses. Keep it honest.
+- `CONTRIBUTING.md` - local checks and style.
+- `SECURITY.md` - reporting policy.
+
+## Writing style
+
+- No em dashes in prose, comments, or docs. Use plain hyphens.
+- Do not describe the project as production ready.
+- Name tradeoffs and limitations.
+- Keep examples runnable without a build step.
 
 ## Gotchas
 

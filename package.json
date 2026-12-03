@@ -1,7 +1,7 @@
 {
   "name": "atomic-reactive",
   "version": "1.0.0",
-  "description": "Легкий реактивный фреймворк для интерактивных веб-приложений",
+  "description": "Educational zero-build reactive UI framework with optional PHP backend",
   "main": "js/atomic.js",
   "scripts": {
     "start": "http-server -o",
@@ -17,17 +17,30 @@
     "javascript",
     "framework",
     "reactive",
+    "reactivity",
     "virtual-dom",
     "components",
+    "ui",
+    "frontend",
     "php",
-    "ssr"
+    "ssr",
+    "hydration",
+    "learning",
+    "education",
+    "no-build",
+    "vanilla-javascript",
+    "proxy",
+    "state-management",
+    "router",
+    "template-engine",
+    "csrf"
   ],
-  "author": "GLOBUS.studio",
+  "author": "GLOBUS.studio (https://globus.studio)",
   "license": "MIT",
   "bugs": {
     "url": "https://github.com/GLOBUS-studio/AtomicReactive/issues"
   },
-  "homepage": "https://github.com/GLOBUS-studio/AtomicReactive#readme",
+  "homepage": "https://globus.studio",
   "devDependencies": {
     "http-server": "^14.1.1",
     "jsdom": "^27.0.1"

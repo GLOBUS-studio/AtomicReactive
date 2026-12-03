@@ -2,5 +2,6 @@ node_modules/
 vendor/
 coverage.xml
 .phpunit.cache/
+config/users.json
 .DS_Store
 Thumbs.db
