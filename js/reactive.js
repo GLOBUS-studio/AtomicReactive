@@ -1,37 +1,66 @@
 const AtomicReactive = (function() {
-    // Текущий обрабатываемый геттер при построении зависимостей
-    let currentEffect = null;
-    
-    // Хранилище зависимостей для реактивных свойств
+    const ITERATE_KEY = Symbol('iterate');
     const targetMap = new WeakMap();
-    
-    // Регистрация эффекта для отслеживания зависимостей
+    const proxyCache = new WeakMap();
+    const pendingLength = new WeakSet();
+    let activeEffect = null;
+    let shouldTrack = true;
+
+    function isObject(value) {
+        return value !== null && typeof value === 'object';
+    }
+
+    function canObserve(value) {
+        if (!isObject(value)) return false;
+        if (Array.isArray(value)) return true;
+        const tag = Object.prototype.toString.call(value);
+        return tag === '[object Object]';
+    }
+
     function track(target, key) {
-        if (!currentEffect) return;
-        
+        if (!activeEffect || !shouldTrack) return;
+
         let depsMap = targetMap.get(target);
         if (!depsMap) {
             targetMap.set(target, (depsMap = new Map()));
         }
-        
+
         let deps = depsMap.get(key);
         if (!deps) {
             depsMap.set(key, (deps = new Set()));
         }
-        
-        deps.add(currentEffect);
+
+        deps.add(activeEffect);
+        activeEffect.deps.push(deps);
     }
-    
-    // Запуск всех эффектов, зависящих от изменившегося свойства
-    function trigger(target, key) {
+
+    function trigger(target, key, type = 'set') {
+        if (key === 'length' && pendingLength.has(target)) {
+            pendingLength.delete(target);
+            return;
+        }
+
         const depsMap = targetMap.get(target);
         if (!depsMap) return;
-        
-        const effects = depsMap.get(key);
-        if (!effects) return;
-        
+
+        const effects = new Set();
+        const addEffects = (deps) => {
+            if (!deps) return;
+            deps.forEach(effect => effects.add(effect));
+        };
+
+        addEffects(depsMap.get(key));
+
+        if (type === 'add' || type === 'delete') {
+            addEffects(depsMap.get(ITERATE_KEY));
+        }
+
+        if (Array.isArray(target) && key !== 'length' && isIndex(key)) {
+            addEffects(depsMap.get('length'));
+        }
+
         effects.forEach(effect => {
-            if (effect.active === false) return;
+            if (!effect.active) return;
             if (effect.scheduler) {
                 effect.scheduler();
             } else {
@@ -39,142 +68,147 @@ const AtomicReactive = (function() {
             }
         });
     }
-    
-    // Создание вычисляемого свойства
+
+    function isIndex(key) {
+        return typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key);
+    }
+
+    function reactive(target) {
+        if (!canObserve(target) || target.__isReactive) {
+            return target;
+        }
+
+        const cached = proxyCache.get(target);
+        if (cached) return cached;
+
+        const proxy = new Proxy(target, {
+            get(raw, key, receiver) {
+                if (key === '__isReactive') return true;
+
+                if (Array.isArray(raw) && key === 'length') {
+                    track(raw, 'length');
+                } else {
+                    track(raw, key);
+                }
+
+                const result = Reflect.get(raw, key, receiver);
+                return canObserve(result) ? reactive(result) : result;
+            },
+
+            set(raw, key, value, receiver) {
+                const isArray = Array.isArray(raw);
+                const hadKey = isArray
+                    ? isIndex(key) && Number(key) < raw.length
+                    : Object.prototype.hasOwnProperty.call(raw, key);
+                const oldValue = raw[key];
+                const oldLength = isArray ? raw.length : 0;
+                const result = Reflect.set(raw, key, value, receiver);
+                const changed = !Object.is(oldValue, value) || !hadKey;
+
+                if (changed) {
+                    if (isArray && isIndex(key) && Number(key) >= oldLength && key !== 'length') {
+                        pendingLength.add(raw);
+                        queueMicrotask(() => pendingLength.delete(raw));
+                    }
+
+                    trigger(raw, key, hadKey ? 'set' : 'add');
+                }
+
+                return result;
+            },
+
+            deleteProperty(raw, key) {
+                const hadKey = Object.prototype.hasOwnProperty.call(raw, key);
+                const result = Reflect.deleteProperty(raw, key);
+                if (hadKey && result) {
+                    trigger(raw, key, 'delete');
+                }
+                return result;
+            },
+
+            has(raw, key) {
+                track(raw, key);
+                return Reflect.has(raw, key);
+            },
+
+            ownKeys(raw) {
+                track(raw, Array.isArray(raw) ? 'length' : ITERATE_KEY);
+                return Reflect.ownKeys(raw);
+            }
+        });
+
+        proxyCache.set(target, proxy);
+        return proxy;
+    }
+
+    function effectWrap(fn, options = {}) {
+        const effect = function() {
+            if (!effect.active) return undefined;
+
+            const previousEffect = activeEffect;
+            const previousTrack = shouldTrack;
+
+            activeEffect = effect;
+            shouldTrack = true;
+            effect.deps.length = 0;
+
+            try {
+                return fn();
+            } finally {
+                activeEffect = previousEffect;
+                shouldTrack = previousTrack;
+            }
+        };
+
+        effect.active = true;
+        effect.deps = [];
+        effect.scheduler = options.scheduler;
+
+        effect.stop = function() {
+            effect.active = false;
+            effect.deps.forEach(deps => deps.delete(effect));
+            effect.deps.length = 0;
+        };
+
+        if (!options.lazy) {
+            effect();
+        }
+
+        return effect;
+    }
+
     function computed(getter) {
-        // Кеш для вычисленного значения
         let value;
         let dirty = true;
-        let computedObj = null;
-        
-        // Эффект пересчитывает значение и сообщает подписчикам об изменении.
-        // lazy: вычисление запускается только при чтении .value.
+        let computedObject = null;
+
         const effect = effectWrap(() => {
             value = getter();
             dirty = false;
         }, {
             lazy: true,
             scheduler: () => {
+                if (dirty) return;
                 dirty = true;
-                if (computedObj) {
-                    trigger(computedObj, 'value');
+                if (computedObject) {
+                    trigger(computedObject, 'value');
                 }
             }
         });
-        
-        computedObj = {
-            // Получение вычисленного значения с отслеживанием зависимостей
+
+        computedObject = {
             get value() {
                 if (dirty) {
                     effect();
                 }
-                track(computedObj, 'value');
+                track(computedObject, 'value');
                 return value;
             }
         };
-        
-        return computedObj;
+
+        return computedObject;
     }
-    
-    // Обертка для функции эффекта
-    function effectWrap(fn, options = {}) {
-        const effect = function() {
-            if (effect.active === false) return;
-            const previousEffect = currentEffect;
-            currentEffect = effect;
-            try {
-                return fn();
-            } finally {
-                currentEffect = previousEffect;
-            }
-        };
-        
-        effect.scheduler = options.scheduler;
-        effect.active = true;
-        effect.stop = function() {
-            effect.active = false;
-        };
-        
-        if (!options.lazy) {
-            effect();
-        }
-        
-        return effect;
-    }
-    
-    // Создание наблюдаемого объекта с глубокой реактивностью
-    function reactive(target) {
-        if (typeof target !== 'object' || target === null) {
-            return target;
-        }
-        
-        // Date/RegExp/Map/Set и DOM-узлы нельзя оборачивать в Proxy
-        if (!Array.isArray(target) && Object.prototype.toString.call(target) !== '[object Object]') {
-            return target;
-        }
-        
-        // Если это уже Proxy, не оборачиваем повторно
-        if (target.__isReactive) {
-            return target;
-        }
-        
-        const handler = {
-            get(target, key, receiver) {
-                // Специальный маркер для проверки реактивности
-                if (key === '__isReactive') return true;
-                
-                const result = Reflect.get(target, key, receiver);
-                
-                // Отслеживаем обращение к свойству
-                track(target, key);
-                
-                // Рекурсивно делаем вложенные объекты реактивными при доступе к ним
-                if (typeof result === 'object' && result !== null) {
-                    return reactive(result);
-                }
-                
-                return result;
-            },
-            
-            set(target, key, value, receiver) {
-                // Старое значение для проверки на изменения
-                const oldValue = target[key];
-                
-                // Если значение не изменилось, не запускаем триггеры
-                if (oldValue === value && key in target) {
-                    return true;
-                }
-                
-                const result = Reflect.set(target, key, value, receiver);
-                
-                // Запускаем эффекты для измененного свойства
-                trigger(target, key);
-                
-                // push/pop меняют index и length: length-эффекты тоже нужно уведомить
-                if (Array.isArray(target) && key !== 'length' && /^\d+$/.test(String(key))) {
-                    trigger(target, 'length');
-                }
-                
-                return result;
-            },
-            
-            // Отслеживание удаления свойств
-            deleteProperty(target, key) {
-                const hasKey = key in target;
-                const result = Reflect.deleteProperty(target, key);
-                
-                if (hasKey && result) {
-                    trigger(target, key);
-                }
-                
-                return result;
-            }
-        };
-        
-        return new Proxy(target, handler);
-    }
-    
-    // Создание реактивного ref (для примитивных значений)
+
     function ref(value) {
         const refObject = {
             get value() {
@@ -182,65 +216,74 @@ const AtomicReactive = (function() {
                 return value;
             },
             set value(newValue) {
-                if (value === newValue) return;
+                if (Object.is(value, newValue)) return;
                 value = newValue;
                 trigger(refObject, 'value');
             }
         };
-        
+
         return refObject;
     }
-    
-    // Отслеживание изменений и выполнение функции при изменении
-    function watch(source, callback, options = {}) {
-        let getter;
-        
-        // Определение источника данных
-        if (typeof source === 'function') {
-            getter = source;
-        } else {
-            getter = () => traverse(source);
+
+    function traverse(value, seen = new Set()) {
+        if (!isObject(value) || seen.has(value)) {
+            return value;
         }
-        
-        // Функция очистки предыдущего эффекта
+
+        seen.add(value);
+
+        if (Array.isArray(value)) {
+            for (let i = 0; i < value.length; i++) {
+                traverse(value[i], seen);
+            }
+        } else {
+            for (const key of Object.keys(value)) {
+                traverse(value[key], seen);
+            }
+        }
+
+        return value;
+    }
+
+    function watch(source, callback, options = {}) {
+        const getter = typeof source === 'function'
+            ? source
+            : () => traverse(source);
+
+        let oldValue;
         let cleanup = null;
+        let job = null;
+
         const onCleanup = (fn) => {
             cleanup = fn;
         };
-        
-        // Эффект нужен только для сбора зависимостей.
-        // Сам колбек вызывается из scheduler при изменении зависимости.
-        let job = null;
+
         const effect = effectWrap(() => getter(), {
             lazy: true,
             scheduler: () => {
                 if (job) job();
             }
         });
-        
-        let oldValue;
-        
-        // Функция для вызова колбека с новым значением
-        job = () => {
+
+        const run = () => {
             const newValue = getter();
-            
+
             if (cleanup) {
                 cleanup();
                 cleanup = null;
             }
-            
+
             callback(newValue, oldValue, onCleanup);
             oldValue = newValue;
         };
-        
-        // Первый запуск собирает зависимости и запоминает старое значение.
+
+        job = run;
         oldValue = effect();
-        
-        // Немедленное выполнение, если указан флаг immediate
+
         if (options.immediate) {
-            job();
+            run();
         }
-        
+
         return () => {
             effect.stop();
             if (cleanup) {
@@ -249,29 +292,7 @@ const AtomicReactive = (function() {
             }
         };
     }
-    
-    // Рекурсивный обход объекта для отслеживания всех свойств
-    function traverse(obj, seen = new Set()) {
-        // Если не объект или уже просмотрен - прекращаем обход
-        if (typeof obj !== 'object' || obj === null || seen.has(obj)) {
-            return obj;
-        }
-        
-        seen.add(obj);
-        
-        if (Array.isArray(obj)) {
-            for (let i = 0; i < obj.length; i++) {
-                traverse(obj[i], seen);
-            }
-        } else {
-            for (const key in obj) {
-                traverse(obj[key], seen);
-            }
-        }
-        
-        return obj;
-    }
-    
+
     return {
         reactive,
         ref,

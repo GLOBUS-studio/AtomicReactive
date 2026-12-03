@@ -1,271 +1,228 @@
 const AtomicRouter = (function() {
-    // Класс роутера
     class Router {
         constructor(options = {}) {
             this.mode = options.mode || 'hash';
             this.base = options.base || '';
             this.routes = options.routes || [];
             this.currentRoute = null;
-            this.beforeEach = options.beforeEach;
-            this.afterEach = options.afterEach;
-            
-            // Маппинг путей к компонентам
-            this._pathMap = new Map();
-            this._paramRegex = /:\w+/g;
-            
-            // Инициализация маппинга путей
-            this._createRouteMap();
+            this.beforeEach = options.beforeEach || null;
+            this.afterEach = options.afterEach || null;
+            this.container = null;
+            this._subscribers = new Set();
+            this._routes = this.routes.map(route => this._compileRoute(route));
         }
-        
-        // Инициализация маппинга путей к компонентам
-        _createRouteMap() {
-            this.routes.forEach(route => {
-                const { path, component, redirect } = route;
-                // Преобразуем путь с параметрами в регулярное выражение
-                const regexPath = path === '*' 
-                    ? '.*' 
-                    : path.replace(this._paramRegex, param => `([^/]+)`);
-                
-                this._pathMap.set(new RegExp(`^${regexPath}$`), { component, redirect, originalPath: path });
-            });
+
+        _compileRoute(route) {
+            const keys = [];
+            let pattern = route.path === '*'
+                ? '.*'
+                : route.path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/:(\w+)/g, (_, key) => {
+                    keys.push(key);
+                    return '([^/]+)';
+                });
+
+            return {
+                route,
+                keys,
+                regex: new RegExp(`^${pattern}$`),
+                originalPath: route.path
+            };
         }
-        
-        // Запуск роутера
+
         start(container) {
-            if (typeof window === 'undefined') return;
-            
+            if (typeof window === 'undefined') return this;
+
             this.container = typeof container === 'string'
                 ? document.querySelector(container)
-                : container;
-                
-            // Обработка первоначального URL
-            this._handleInitialUrl();
-            
-            // Установка слушателей событий в зависимости от режима
+                : container || null;
+
             if (this.mode === 'hash') {
-                window.addEventListener('hashchange', this._handleHashChange.bind(this));
-                window.addEventListener('load', this._handleHashChange.bind(this));
-            } else if (this.mode === 'history') {
-                // Перехват кликов по ссылкам для использования History API
-                document.addEventListener('click', this._handleLinkClick.bind(this));
-                window.addEventListener('popstate', this._handlePopState.bind(this));
+                this._boundHash = () => this._handleRouteChange(this.getCurrentPath());
+                window.addEventListener('hashchange', this._boundHash);
+            } else {
+                this._boundPop = () => this._handleRouteChange(this.getCurrentPath());
+                this._boundClick = (event) => this._handleLinkClick(event);
+                window.addEventListener('popstate', this._boundPop);
+                document.addEventListener('click', this._boundClick);
             }
-            
+
+            this._handleRouteChange(this.getCurrentPath());
             return this;
         }
-        
-        // Обработка начального URL при инициализации
-        _handleInitialUrl() {
-            const currentPath = this.getCurrentPath();
-            this.push(currentPath);
+
+        stop() {
+            if (typeof window === 'undefined') return this;
+            if (this._boundHash) window.removeEventListener('hashchange', this._boundHash);
+            if (this._boundPop) window.removeEventListener('popstate', this._boundPop);
+            if (this._boundClick) document.removeEventListener('click', this._boundClick);
+            return this;
         }
-        
-        // Обработка изменения хеша в URL
-        _handleHashChange() {
-            const currentPath = this.getCurrentPath();
-            this._handleRouteChange(currentPath);
-        }
-        
-        // Обработка изменения URL при использовании History API
-        _handlePopState() {
-            const currentPath = this.getCurrentPath();
-            this._handleRouteChange(currentPath);
-        }
-        
-        // Перехват кликов по ссылкам для использования History API
-        _handleLinkClick(e) {
-            // Находим ближайший элемент A
-            let target = e.target;
-            while (target && target.tagName !== 'A') {
-                target = target.parentNode;
-            }
-            
-            // Если это не ссылка или внешняя ссылка, не обрабатываем
-            if (!target || 
-                target.getAttribute('target') === '_blank' || 
-                target.getAttribute('rel') === 'external' ||
-                target.getAttribute('href').startsWith('http')) {
-                return;
-            }
-            
-            // Предотвращаем стандартное действие браузера
-            e.preventDefault();
-            
-            // Получаем путь из ссылки
-            const path = target.getAttribute('href');
-            this.push(path);
-        }
-        
-        // Получение текущего пути в зависимости от режима
+
         getCurrentPath() {
             if (typeof window === 'undefined') return '/';
-            
+
             let path;
             if (this.mode === 'hash') {
-                // В hash-режиме убираем # из URL
-                path = window.location.hash.slice(1);
+                path = window.location.hash.slice(1).split('?')[0];
             } else {
-                // В history-режиме используем pathname
-                path = window.location.pathname.replace(this.base, '');
+                path = window.location.pathname;
+                if (this.base && path.startsWith(this.base)) {
+                    path = path.slice(this.base.length);
+                }
             }
-            
-            // Убедимся, что путь начинается с /
+
             return path.startsWith('/') ? path : `/${path}`;
         }
-        
-        // Обработка изменения маршрута
-        _handleRouteChange(path) {
-            // Находим совпадающий маршрут
-            const matchedRoute = this._findRoute(path);
-            
-            if (!matchedRoute) {
-                console.error(`[AtomicRouter] No match found for path: ${path}`);
-                // Если есть маршрут для 404, используем его
-                const notFoundRoute = this._findRoute('*');
-                if (notFoundRoute) {
-                    this._activateRoute(notFoundRoute);
-                }
-                return;
-            }
-            
-            // Если маршрут содержит redirect, выполняем перенаправление
-            if (matchedRoute.route.redirect) {
-                this.replace(matchedRoute.route.redirect);
-                return;
-            }
-            
-            this._activateRoute(matchedRoute);
+
+        _handleLinkClick(event) {
+            let target = event.target;
+            while (target && target.tagName !== 'A') target = target.parentNode;
+            if (!target) return;
+
+            const href = target.getAttribute('href');
+            if (!href || href.startsWith('http') || href.startsWith('//') ||
+                target.getAttribute('target') === '_blank' ||
+                target.getAttribute('rel') === 'external') return;
+
+            event.preventDefault();
+            this.push(href);
         }
-        
-        // Поиск маршрута, соответствующего пути
-        _findRoute(path) {
-            for (const [regex, route] of this._pathMap.entries()) {
-                const matches = path.match(regex);
-                
-                if (matches) {
-                    // Извлекаем параметры из пути
-                    const params = {};
-                    const pathParams = route.originalPath.match(this._paramRegex) || [];
-                    
-                    // Заполняем объект params значениями из пути
-                    pathParams.forEach((param, index) => {
-                        const paramName = param.slice(1); // удаляем : из начала
-                        params[paramName] = matches[index + 1]; // индекс + 1, т.к. первое совпадение - весь путь
-                    });
-                    
-                    // Извлекаем параметры запроса из URL
-                    const query = {};
-                    const searchParams = new URLSearchParams(window.location.search);
-                    for (const [key, value] of searchParams.entries()) {
-                        query[key] = value;
-                    }
-                    
-                    return {
-                        path,
-                        route,
-                        params,
-                        query,
-                        fullPath: `${path}${window.location.search}`
-                    };
-                }
+
+        _handleRouteChange(path) {
+            const matched = this._findRoute(path);
+            if (!matched) {
+                console.error(`[AtomicRouter] No match for ${path}`);
+                return null;
             }
-            
+
+            if (matched.route.redirect) {
+                this.replace(matched.route.redirect);
+                return null;
+            }
+
+            this._activateRoute(matched);
+            return matched;
+        }
+
+        _findRoute(path) {
+            for (const entry of this._routes) {
+                const match = path.match(entry.regex);
+                if (!match) continue;
+
+                const params = {};
+                entry.keys.forEach((key, index) => {
+                    params[key] = match[index + 1];
+                });
+
+                const query = {};
+                const search = this.mode === 'hash'
+                    ? window.location.hash.split('?')[1] || ''
+                    : window.location.search.slice(1);
+                new URLSearchParams(search).forEach((value, key) => {
+                    query[key] = value;
+                });
+
+                return {
+                    path,
+                    route: entry.route,
+                    params,
+                    query,
+                    fullPath: `${path}${search ? `?${search}` : ''}`
+                };
+            }
+
             return null;
         }
-        
-        // Активация маршрута
-        _activateRoute(matchedRoute) {
-            const previousRoute = this.currentRoute;
-            this.currentRoute = matchedRoute;
-            
-            // Хук перед переходом
+
+        _activateRoute(matched) {
+            const previous = this.currentRoute;
+            this.currentRoute = matched;
+
+            const finish = () => {
+                this._updateContent(matched);
+                this._subscribers.forEach(callback => callback(matched, previous));
+                if (this.afterEach) this.afterEach(matched, previous);
+            };
+
             if (this.beforeEach) {
-                this.beforeEach(matchedRoute, previousRoute, () => {
-                    this._updateContent(matchedRoute);
-                    
-                    // Хук после перехода
-                    if (this.afterEach) {
-                        this.afterEach(matchedRoute, previousRoute);
-                    }
-                });
+                this.beforeEach(matched, previous, finish);
             } else {
-                this._updateContent(matchedRoute);
-                
-                // Хук после перехода
-                if (this.afterEach) {
-                    this.afterEach(matchedRoute, previousRoute);
-                }
+                finish();
             }
         }
-        
-        // Обновление содержимого при переходе на новый маршрут
-        _updateContent(route) {
-            // Вызываем компонент маршрута или функцию рендеринга
-            if (route.route.component) {
-                if (typeof route.route.component === 'function') {
-                    // Если компонент - функция, вызываем её
-                    route.route.component(route);
-                } else {
-                    // Иначе предполагаем, что это компонент AtomicReact
-                    if (this.container) {
-                        // Очищаем контейнер
-                        this.container.innerHTML = '';
-                        // Монтируем компонент
-                        route.route.component.mount(this.container);
-                    }
-                }
+
+        _updateContent(matched) {
+            const target = matched.route.component;
+            if (!target) return;
+
+            if (typeof target === 'function') {
+                target(matched);
+                return;
+            }
+
+            if (!this.container) return;
+
+            this.container.innerHTML = '';
+            const component = typeof target === 'string'
+                ? (typeof AtomicReact !== 'undefined' ? AtomicReact.getComponent(target) : null)
+                : target;
+
+            if (component && typeof component.mount === 'function') {
+                component.mount(this.container);
             }
         }
-        
-        // Переход по указанному пути
+
+        subscribe(callback) {
+            this._subscribers.add(callback);
+            return () => this._subscribers.delete(callback);
+        }
+
         push(path) {
-            if (typeof window === 'undefined') return;
-            
+            if (typeof window === 'undefined') return this;
             if (this.mode === 'hash') {
                 window.location.hash = path;
             } else {
                 window.history.pushState({}, '', this.base + path);
                 this._handleRouteChange(path);
             }
+            return this;
         }
-        
-        // Замена текущего маршрута
+
+        navigate(path) {
+            return this.push(path);
+        }
+
         replace(path) {
-            if (typeof window === 'undefined') return;
-            
+            if (typeof window === 'undefined') return this;
             if (this.mode === 'hash') {
-                const i = window.location.href.indexOf('#');
-                window.location.replace(
-                    window.location.href.slice(0, i >= 0 ? i : 0) + '#' + path
-                );
+                const base = window.location.href.split('#')[0];
+                window.location.replace(`${base}#${path}`);
             } else {
                 window.history.replaceState({}, '', this.base + path);
                 this._handleRouteChange(path);
             }
+            return this;
         }
-        
-        // Переход назад
+
         back() {
-            window.history.back();
+            if (typeof window !== 'undefined') window.history.back();
+            return this;
         }
-        
-        // Переход вперед
+
         forward() {
-            window.history.forward();
+            if (typeof window !== 'undefined') window.history.forward();
+            return this;
         }
-        
-        // Переход на определенное количество шагов
-        go(n) {
-            window.history.go(n);
+
+        go(step) {
+            if (typeof window !== 'undefined') window.history.go(step);
+            return this;
         }
     }
-    
-    // Функция для создания роутера
+
     function createRouter(options) {
         return new Router(options);
     }
-    
-    return {
-        createRouter
-    };
+
+    return { createRouter, Router };
 })();

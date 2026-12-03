@@ -98,26 +98,23 @@ AtomicReact.defineComponent({
     methods: {
         addTask(text) {
             const newTask = {
-                id: Date.now(),
+                id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
                 text: text,
                 completed: false
             };
             
             this.state.tasks.push(newTask);
-            this.renderTaskItems();
         },
         
         toggleTask(id, completed) {
             const taskIndex = this.state.tasks.findIndex(task => task.id === id);
             if (taskIndex !== -1) {
                 this.state.tasks[taskIndex].completed = completed;
-                this.renderTaskItems();
             }
         },
         
         deleteTask(id) {
             this.state.tasks = this.state.tasks.filter(task => task.id !== id);
-            this.renderTaskItems();
         },
         
         renderTaskItems() {
@@ -143,8 +140,8 @@ AtomicReact.defineComponent({
                 
                 // Устанавливаем пропсы для связи с родителем
                 taskComponent.props = {
-                    onToggle: this.toggleTask.bind(this),
-                    onDelete: this.deleteTask.bind(this)
+                    onToggle: this.methods.toggleTask.bind(this),
+                    onDelete: this.methods.deleteTask.bind(this)
                 };
                 
                 // Монтируем в соответствующий контейнер, если он существует
@@ -154,9 +151,7 @@ AtomicReact.defineComponent({
                 
                 return taskComponent;
             });
-            
-            // Обновляем счетчики задач
-            this.render();
+
         },
         
         // Геттеры для вычисляемых свойств
@@ -169,18 +164,21 @@ AtomicReact.defineComponent({
         }
     },
     lifecycle: {
-        mounted() {
-            // Монтируем форму добавления задач
+        afterRender() {
             const taskForm = AtomicReact.getComponent('task-form');
-            taskForm.props = {
-                onAdd: this.addTask.bind(this)
-            };
-            taskForm.mount('#task-form-container');
-            
+            if (taskForm) {
+                taskForm.props = {
+                    onAdd: this.methods.addTask.bind(this)
+                };
+                taskForm.mount('#task-form-container');
+            }
+            this.methods.renderTaskItems();
+        },
+        mounted() {
             // Добавляем начальные задачи
-            this.addTask('Изучить AtomicReact');
-            this.addTask('Создать вложенные компоненты');
-            this.addTask('Поделиться результатом');
+            this.methods.addTask('Изучить AtomicReact');
+            this.methods.addTask('Создать вложенные компоненты');
+            this.methods.addTask('Поделиться результатом');
         }
     }
 });

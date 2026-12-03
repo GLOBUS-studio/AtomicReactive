@@ -1,13 +1,13 @@
 {
   "name": "atomic-reactive",
   "version": "1.0.0",
-  "description": "Легкий реактивный фреймворк для создания интерактивных веб-приложений",
+  "description": "Легкий реактивный фреймворк для интерактивных веб-приложений",
   "main": "js/atomic.js",
   "scripts": {
     "start": "http-server -o",
     "dev": "http-server -o -c-1",
-    "test": "jest",
-    "lint": "eslint js/**/*.js"
+    "test": "node --test --experimental-test-coverage --test-coverage-include=js/**/*.js --test-coverage-lines=100 --test-coverage-functions=100 tests/js/*.test.js",
+    "test:php": "php vendor/bin/phpunit"
   },
   "repository": {
     "type": "git",
@@ -22,22 +22,17 @@
     "php",
     "ssr"
   ],
-  "author": "Your Name <your.email@example.com>",
+  "author": "GLOBUS.studio",
   "license": "MIT",
   "bugs": {
     "url": "https://github.com/GLOBUS-studio/AtomicReactive/issues"
   },
   "homepage": "https://github.com/GLOBUS-studio/AtomicReactive#readme",
   "devDependencies": {
-    "@types/jest": "^29.5.0",
-    "eslint": "^8.38.0",
     "http-server": "^14.1.1",
-    "jest": "^29.5.0",
-    "jest-environment-jsdom": "^29.5.0",
-    "typescript": "^5.0.4"
+    "jsdom": "^27.0.1"
   },
-  "dependencies": {},
   "engines": {
-    "node": ">=14.0.0"
+    "node": ">=20.0.0"
   }
 }

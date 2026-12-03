@@ -144,21 +144,6 @@ AtomicReact.defineComponent({
             this.state.newTodo = '';
             this.state.error = null;
         }
-    },
-    lifecycle: {
-        mounted() {
-            // Создаем форму с валидацией
-            this.form = AtomicForms.createForm(this, {
-                formSelector: '.todo-form',
-                onValidate: (data) => {
-                    const errors = {};
-                    if (!data.newTodo) {
-                        errors.newTodo = 'Введите текст задачи';
-                    }
-                    return errors;
-                }
-            });
-        }
     }
 });
 
@@ -172,7 +157,7 @@ AtomicReact.defineComponent({
             <div v-if="!state.loading && !state.error && filteredTodos.length === 0" class="empty-message">
                 {{ emptyMessage }}
             </div>
-            <transition-group v-if="!state.loading && !state.error && filteredTodos.length > 0" name="todo" tag="ul" class="todo-list">
+            <ul v-if="!state.loading && !state.error && filteredTodos.length > 0" class="todo-list">
                 <li v-for="todo in filteredTodos" 
                     :key="todo.id" 
                     class="todo-item"
@@ -184,7 +169,7 @@ AtomicReact.defineComponent({
                     <span class="todo-date">{{ formatDate(todo.createdAt) }}</span>
                     <button class="todo-delete" @click="deleteTodo(todo.id)">×</button>
                 </li>
-            </transition-group>
+            </ul>
             
             <div class="filters">
                 <a href="#/all" :class="{ active: state.filter === 'all' }">Все</a> |
@@ -274,7 +259,7 @@ AtomicReact.defineComponent({
     lifecycle: {
         async mounted() {
             // Устанавливаем локализацию
-            await AtomicI18n.loadLocaleMessages('ru');
+            await AtomicI18n.setLocale('ru', { loadPath: '../locales' });
             
             // Монтируем дочерние компоненты
             const todoForm = AtomicReact.getComponent('todo-form');
@@ -428,10 +413,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const todoApp = AtomicReact.getComponent('todo-app');
     todoApp.mount('#app-root');
     
-    // Включаем инструменты разработчика в режиме разработки
-    if (typeof process === 'undefined' || process.env.NODE_ENV !== 'production') {
-        AtomicDevTools.init();
-    }
+    // Запускаем приложение
 });
 
 // Для примера тестирования компонента

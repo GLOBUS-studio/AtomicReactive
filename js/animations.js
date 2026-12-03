@@ -151,7 +151,7 @@ const AtomicAnimate = (function() {
                 console.warn(`[AtomicAnimate] Unknown animation: ${animation}`);
                 done();
             }
-        } else if (typeof animation === 'object' && animation.enter) {
+        } else if (animation && typeof animation === 'object' && animation.enter) {
             animation.enter(el, done);
         } else if (typeof animation === 'function') {
             animation(el, done);
@@ -170,7 +170,7 @@ const AtomicAnimate = (function() {
                 console.warn(`[AtomicAnimate] Unknown animation: ${animation}`);
                 done();
             }
-        } else if (typeof animation === 'object' && animation.leave) {
+        } else if (animation && typeof animation === 'object' && animation.leave) {
             animation.leave(el, done);
         } else if (typeof animation === 'function') {
             animation(el, done);
@@ -251,7 +251,7 @@ const AtomicAnimate = (function() {
         const fragment = document.createDocumentFragment();
         const newElements = items.map(item => {
             const key = keyFn(item);
-            const existingEl = oldElements.find(el => el.dataset.key === key);
+            const existingEl = oldElements.find(el => el.dataset.key === String(key));
             
             if (existingEl) {
                 // Если элемент уже есть, обновляем его
@@ -287,7 +287,7 @@ const AtomicAnimate = (function() {
         // Находим элементы для удаления
         const elementsToRemove = oldElements.filter(el => {
             const key = el.dataset.key;
-            return !items.some(item => keyFn(item) === key);
+            return !items.some(item => String(keyFn(item)) === key);
         });
         
         // Анимируем удаление

@@ -1,566 +1,250 @@
 const AtomicReact = (function() {
-    // Глобальное хранилище компонентов (исправлено: используем локальную переменную вместо this)
     const components = {};
-    let _store = null;
-    let _router = null;
-    
-    // Основной класс компонента
+    let currentStore = null;
+    let currentRouter = null;
+
+    function resolveElement(target) {
+        if (!target) return null;
+        if (typeof target === 'string') return document.querySelector(target);
+        return target;
+    }
+
     class Component {
-        constructor(id, template, initialState = {}, methods = {}, props = {}, lifecycleHooks = {}) {
+        constructor(id, template, initialState = {}, methods = {}, props = {}, lifecycleHooks = {}, computed = {}) {
             this.id = id;
-            this.template = template;
-            this.state = initialState;
-            this.methods = methods;
-            this.props = props;
+            this.template = template || '';
+            this.state = initialState || {};
+            this.methods = {};
+            const descriptors = Object.getOwnPropertyDescriptors(methods);
+            Object.keys(descriptors).forEach(name => {
+                const descriptor = descriptors[name];
+                if ('value' in descriptor) {
+                    this.methods[name] = typeof descriptor.value === 'function'
+                        ? descriptor.value.bind(this)
+                        : descriptor.value;
+                } else if (descriptor.get) {
+                    Object.defineProperty(this.methods, name, {
+                        enumerable: true,
+                        configurable: true,
+                        get: descriptor.get.bind(this),
+                        set: descriptor.set ? descriptor.set.bind(this) : undefined
+                    });
+                }
+            });
+
+            this.props = props || {};
+            this.computedFactories = computed || {};
+            this.computed = {};
             this.element = null;
             this._vNode = null;
-             
-            // Инициализация жизненного цикла (с проверкой наличия модуля)
-            this.lifecycle = typeof AtomicLifecycle !== 'undefined' 
+            this._destroyed = false;
+            this._renderPending = false;
+            this._stateUnwatch = null;
+            this._storeUnsubscribe = null;
+
+            this.lifecycle = typeof AtomicLifecycle !== 'undefined'
                 ? AtomicLifecycle.createLifecycle(lifecycleHooks)
-                : lifecycleHooks || {};
-            
-            // Привязка методов к контексту компонента
-            for (let method in methods) {
-                if (typeof methods[method] === 'function') {
-                    this.methods[method] = methods[method].bind(this);
-                }
-            }
-            
-            // Инициализация компонента (настройка реактивности)
+                : { ...lifecycleHooks };
+
             if (typeof AtomicLifecycle !== 'undefined') {
                 AtomicLifecycle.initComponent(this);
             } else {
-                // Простая реактивность, если AtomicLifecycle недоступен
-                this._makeSimpleReactive();
+                this._initFallbackReactivity();
             }
         }
-        
-        // Простая реактивность без зависимости от AtomicLifecycle
-        _makeSimpleReactive() {
-            const component = this;
-            this.state = new Proxy(this.state || {}, {
-                set(target, property, value) {
-                    if (target[property] === value) return true;
-                    
-                    target[property] = value;
-                    
-                    // Автоматический рендеринг при изменении состояния
-                    setTimeout(() => {
-                        component.render();
-                    }, 0);
-                    
-                    return true;
-                }
+
+        _initFallbackReactivity() {
+            this.state = AtomicReactive.reactive(this.state);
+            this._stateUnwatch = AtomicReactive.watch(this.state, () => {
+                queueMicrotask(() => {
+                    if (!this._destroyed) this.render();
+                });
             });
         }
-        
-        // Рендеринг компонента на клиенте
+
         render() {
-            // Вызываем хук перед рендерингом
-            if (this.lifecycle.beforeRender) {
-                this.lifecycle.beforeRender.call(this);
-            }
-            
-            // Используем клиентский рендерер, если доступен
+            if (this._destroyed) return this;
+
             if (typeof AtomicRenderer !== 'undefined') {
                 AtomicRenderer.renderComponent(this);
-            } else {
-                // Простой рендеринг, если AtomicRenderer недоступен
-                if (this.element && this.template) {
-                    this.element.innerHTML = this._simpleRender();
-                }
+            } else if (this.element) {
+                if (this.lifecycle.beforeRender) this.lifecycle.beforeRender.call(this);
+                this.element.innerHTML = this._simpleRender();
+                if (this.lifecycle.afterRender) this.lifecycle.afterRender.call(this);
             }
-            
+
             return this;
         }
-        
-        // Простой рендеринг шаблона без зависимости от AtomicRenderer
+
         _simpleRender() {
-            // Замена базовых выражений в шаблоне
-            return this.template.replace(/\{\{\s*(.*?)\s*\}\}/g, (match, expr) => {
+            const escape = (value) => String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+
+            return this.template.replace(/\{\{\s*(.*?)\s*\}\}/g, (_, source) => {
                 try {
-                    // Создаем контекст с данными из состояния и пропсов
-                    const context = { ...this.props, state: this.state };
-                    
-                    // Вычисляем выражение в контексте компонента
-                    const fn = new Function('state', 'props', `return ${expr}`);
-                    const result = fn.call(this, this.state, this.props);
-                    
-                    if (result === undefined || result === null) return '';
-                    return String(result)
-                        .replace(/&/g, '&amp;')
-                        .replace(/</g, '&lt;')
-                        .replace(/>/g, '&gt;')
-                        .replace(/"/g, '&quot;')
-                        .replace(/'/g, '&#039;');
-                } catch (e) {
-                    console.error('Error rendering template:', e);
+                    const fn = new Function('state', 'props', `return ${source};`);
+                    const value = fn.call(this, this.state, this.props);
+                    return value === undefined || value === null ? '' : escape(value);
+                } catch (error) {
+                    console.error('[AtomicReact] Simple render failed', error);
                     return '';
                 }
             });
         }
-        
-        // Монтирование компонента в DOM
-        mount(targetSelector) {
-            const target = typeof targetSelector === 'string' 
-                ? document.querySelector(targetSelector)
-                : targetSelector;
-                
-            if (!target) {
-                console.error(`[AtomicReact] Target element not found: ${targetSelector}`);
+
+        mount(target) {
+            const element = resolveElement(target);
+            if (!element) {
+                console.error(`[AtomicReact] Target element not found: ${target}`);
                 return this;
             }
-            
-            // Получить или создать DOM-элемент контейнера компонента
+
             if (!this.element) {
                 this.element = document.createElement('div');
                 this.element.id = this.id;
                 this.element.setAttribute('data-atomic-component', '');
             }
-            
-            target.appendChild(this.element);
-            
-            // Выполним хук beforeMount
-            if (this.lifecycle.beforeMount) {
-                this.lifecycle.beforeMount.call(this);
+
+            if (this.element.parentNode) {
+                this.element.parentNode.removeChild(this.element);
             }
-            
-            // Рендеринг компонента
+
+            element.appendChild(this.element);
+
+            if (this.lifecycle.beforeMount) this.lifecycle.beforeMount.call(this);
             this.render();
-            
-            // Вызываем хук после монтирования
-            if (this.lifecycle.mounted) {
-                this.lifecycle.mounted.call(this);
-            }
-            
+            if (this.lifecycle.mounted) this.lifecycle.mounted.call(this);
+
             return this;
         }
-        
-        // Обновление состояния компонента
+
         setState(newState) {
-            if (this.lifecycle.beforeUpdate) {
-                this.lifecycle.beforeUpdate.call(this);
-            }
-            
+            if (this._destroyed) return this;
+
             Object.assign(this.state, newState);
-            this.render();
-            
-            if (this.lifecycle.updated) {
-                this.lifecycle.updated.call(this);
+
+            if (typeof AtomicLifecycle !== 'undefined') {
+                AtomicLifecycle.scheduleRender(this);
+            } else {
+                queueMicrotask(() => {
+                    if (!this._destroyed) this.render();
+                });
             }
-            
+
             return this;
         }
-        
-        // Уничтожение компонента
+
         destroy() {
-            // Если доступен AtomicLifecycle, используем его
             if (typeof AtomicLifecycle !== 'undefined') {
                 return AtomicLifecycle.destroyComponent(this);
             }
-            
-            // Иначе вызываем хук и удаляем элемент из DOM
-            if (this.lifecycle.beforeDestroy) {
-                this.lifecycle.beforeDestroy.call(this);
-            }
+
+            if (this.lifecycle.beforeDestroy) this.lifecycle.beforeDestroy.call(this);
+            this._destroyed = true;
+            if (this._stateUnwatch) this._stateUnwatch();
             if (this.element && this.element.parentNode) {
                 this.element.parentNode.removeChild(this.element);
             }
-            
             this.element = null;
             this._vNode = null;
-            
-            // Удаляем компонент из хранилища
             delete components[this.id];
-            
-            // Вызываем хук уничтожения
-            if (this.lifecycle.destroyed) {
-                this.lifecycle.destroyed.call(this);
-            }
-            
+            if (this.lifecycle.destroyed) this.lifecycle.destroyed.call(this);
             return null;
         }
-        
-        // Подключение к хранилищу
+
         connectToStore(mapStateToProps, mapActionsToProps) {
-            if (!_store) {
-                console.error('[AtomicReact] No store available. Use AtomicReact.setStore() first.');
+            if (!currentStore) {
+                console.error('[AtomicReact] No store available');
                 return this;
             }
-            
-            // Используем AtomicStore, если доступен
-            if (typeof AtomicStore !== 'undefined') {
-                return AtomicStore.connectStore(this, _store, mapStateToProps, mapActionsToProps);
+
+            if (typeof AtomicStore !== 'undefined' && typeof AtomicStore.connectStore === 'function') {
+                return AtomicStore.connectStore(this, currentStore, mapStateToProps, mapActionsToProps);
             }
-            
-            // Простая реализация, если AtomicStore недоступен
-            const updateFromStore = () => {
+
+            const update = () => {
                 if (mapStateToProps) {
-                    const mappedState = mapStateToProps(_store.getState());
-                    Object.assign(this.state, mappedState);
+                    Object.assign(this.state, mapStateToProps(currentStore.getState()));
                 }
             };
-            
-            // Добавляем действия в методы компонента
+
             if (mapActionsToProps) {
-                const mappedActions = mapActionsToProps(_store);
-                Object.assign(this.methods, mappedActions);
+                Object.assign(this.methods, mapActionsToProps(currentStore));
             }
-            
-            // Обновляем при изменении хранилища
-            const unsubscribe = _store.subscribe(updateFromStore);
-            
-            // Инициализируем с текущим состоянием
-            updateFromStore();
-            
-            // При уничтожении компонента отписываемся от хранилища
-            const originalBeforeDestroy = this.lifecycle.beforeDestroy;
-            this.lifecycle.beforeDestroy = function() {
-                unsubscribe();
-                if (originalBeforeDestroy) {
-                    originalBeforeDestroy.call(this);
-                }
-            };
-            
+
+            this._storeUnsubscribe = currentStore.subscribe(update);
+            update();
             return this;
         }
     }
-    
-    // API фреймворка
-    return {
-        Component: Component,
-        components: components, // Экспортируем components
-        
-        // Создание нового компонента (для совместимости с PHP API)
-        createComponent(id, initialState = {}, methods = {}) {
-            // Для совместимости со старой версией
-            if (typeof arguments[1] === 'string') {
-                // Новый синтаксис с шаблоном
-                const template = arguments[1];
-                initialState = arguments[2] || {};
-                methods = arguments[3] || {};
-                const lifecycleHooks = arguments[4] || {};
-                
-                const component = new Component(id, template, initialState, methods, {}, lifecycleHooks);
-                components[id] = component;
-                return component;
-            } else {
-                // Обратная совместимость со старым API
-                // Получаем элемент из DOM
-                const element = document.getElementById(id);
-                if (!element) {
-                    console.error(`[AtomicReact] Element with id ${id} not found.`);
-                    return null;
-                }
-                
-                // Создаем компонент с шаблоном из innerHTML
-                const component = new Component(id, element.innerHTML, initialState, methods);
-                component.element = element;
-                components[id] = component;
-                
-                // Настраиваем виртуальный DOM, если доступен
-                if (typeof AtomicVDom !== 'undefined') {
-                    component._vNode = AtomicVDom.domToVNode(element);
-                }
-                
-                // Привязываем события
-                this.bindEvents(id);
-                
-                return component;
+
+    function bindEvents(id) {
+        const component = components[id];
+        if (!component || !component.element) return;
+
+        const bind = (element, eventType, methodName, args, modifiers = [], argsExpression = '') => {
+            if (!methodName || !eventType) return;
+            if (!element._atomicEvents) element._atomicEvents = {};
+
+            if (element._atomicEvents[eventType]) {
+                element.removeEventListener(eventType, element._atomicEvents[eventType]);
             }
-        },
-        
-        // Определение компонента (новый API)
-        defineComponent(options) {
-            const id = options.id || ('component_' + Date.now());
-            const template = options.template || '';
-            const initialState = typeof options.data === 'function' ? options.data() : (options.data || {});
-            const methods = options.methods || {};
-            const props = options.props || {};
-            const lifecycle = options.lifecycle || {};
-            
-            const component = new Component(id, template, initialState, methods, props, lifecycle);
-            components[id] = component;
-            return component;
-        },
-        
-        // Получение существующего компонента
-        getComponent(id) {
-            return components[id] || null;
-        },
-        
-        // Получение всех компонентов
-        getComponents() {
-            return components;
-        },
-        
-        // Монтирование компонента в DOM
-        mount(componentOrId, target) {
-            const component = typeof componentOrId === 'string' ? this.getComponent(componentOrId) : componentOrId;
-            if (!component) {
-                console.error(`[AtomicReact] Component not found: ${componentOrId}`);
-                return null;
-            }
-            
-            return component.mount(target);
-        },
-        
-        // Установка централизованного хранилища состояния
-        setStore(store) {
-            _store = store;
-            return this;
-        },
-        
-        // Получение централизованного хранилища состояния
-        getStore() {
-            return _store;
-        },
-        
-        // Создание хранилища состояния
-        createStore(options) {
-            if (typeof AtomicStore !== 'undefined') {
-                const store = AtomicStore.createStore(options);
-                this.setStore(store);
-                return store;
-            } else {
-                console.error('[AtomicReact] AtomicStore module is not loaded');
-                return null;
-            }
-        },
-        
-        // Установка роутера
-        setRouter(router) {
-            _router = router;
-            return this;
-        },
-        
-        // Получение экземпляра роутера
-        getRouter() {
-            return _router;
-        },
-        
-        // Создание роутера
-        createRouter(options) {
-            if (typeof AtomicRouter !== 'undefined') {
-                const router = AtomicRouter.createRouter(options);
-                this.setRouter(router);
-                return router;
-            } else {
-                console.error('[AtomicReact] AtomicRouter module is not loaded');
-                return null;
-            }
-        },
-        
-        // Обновление компонента с новым состоянием
-        updateComponent(id, newState = {}) {
-            const component = this.getComponent(id);
-            if (!component) return;
-            
-            return component.setState(newState);
-        },
-        
-        // Обновление DOM на основе виртуального DOM
-        updateComponentHTML(id, html) {
-            const component = this.getComponent(id);
-            if (!component) return;
-            
-            // Проверяем наличие модуля VDom
-            if (typeof AtomicVDom !== 'undefined') {
-                const oldVNode = component._vNode;
-                const newVNode = AtomicVDom.createVNode(html);
-                
-                if (!newVNode) {
-                    if (component.element) component.element.innerHTML = '';
-                    component._vNode = null;
+
+            const handler = (event) => {
+                if (modifiers.includes('prevent')) event.preventDefault();
+                if (modifiers.includes('stop')) event.stopPropagation();
+
+                if (methodName === '__atomic_update') {
+                    const path = args && args.prop;
+                    if (!path || !event.target) return;
+                    const parts = path.split('.');
+                    let target = component.state;
+                    for (let i = 0; i < parts.length - 1; i++) {
+                        target = target[parts[i]];
+                        if (!target) return;
+                    }
+                    target[parts[parts.length - 1]] = event.target.type === 'checkbox'
+                        ? event.target.checked
+                        : event.target.value;
                     return;
                 }
-                
-                // Обновляем DOM с минимальными изменениями
-                if (component.element && oldVNode) {
-                    AtomicVDom.updateDOM(component.element.parentNode, oldVNode, newVNode);
-                    component._vNode = newVNode;
-                    this.bindEvents(id);
-                }
-            } else {
-                // Простой fallback
-                if (component.element) {
-                    component.element.innerHTML = html;
-                    this.bindEvents(id);
-                }
-            }
-        },
-        
-        // Отправка запроса на сервер с поддержкой CSRF-токенов и пакетных запросов
-        sendToServer(componentId, action, params) {
-            // Получаем CSRF-токен из мета-тега или скрытого поля
-            const csrfToken = this.getCsrfToken();
-            
-            // Формируем данные запроса
-            const requestData = {
-                id: componentId,
-                action: action,
-                params: params
-            };
-            
-            // Добавляем CSRF-токен, если он доступен
-            if (csrfToken) {
-                requestData.csrf_token = csrfToken;
-            }
-            
-            // Определяем URL обработчика запросов
-            const config = (typeof window !== 'undefined' && window.AtomicReactConfig) || {};
-            const handlerUrl = config.handlerUrl || 'atomic_handler.php';
-            
-            // Отправляем запрос
-            return fetch(handlerUrl, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-Token': csrfToken || ''  // Добавляем токен в заголовок
-                },
-                body: JSON.stringify(requestData)
-            }).then(response => {
-                if (!response.ok) {
-                    throw new Error('Network response was not ok: ' + response.status);
-                }
-                return response.json();
-            }).catch(error => {
-                console.error('Error sending request to server:', error);
-                throw error;
-            });
-        },
-        
-        // Отправка пакетного запроса на сервер
-        sendBatchToServer(requests) {
-            // Получаем CSRF-токен
-            const csrfToken = this.getCsrfToken();
-            
-            // Формируем данные пакетного запроса
-            const batchData = {
-                batch: requests
-            };
-            
-            // Добавляем CSRF-токен, если он доступен
-            if (csrfToken) {
-                batchData.csrf_token = csrfToken;
-            }
-            
-            // Определяем URL обработчика пакетных запросов
-            const config = (typeof window !== 'undefined' && window.AtomicReactConfig) || {};
-            const handlerUrl = config.batchHandlerUrl || 'batch_handler.php';
-            
-            // Отправляем запрос
-            return fetch(handlerUrl, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-Token': csrfToken || ''
-                },
-                body: JSON.stringify(batchData)
-            }).then(response => {
-                if (!response.ok) {
-                    throw new Error('Network response was not ok: ' + response.status);
-                }
-                return response.json();
-            }).catch(error => {
-                console.error('Error sending batch request to server:', error);
-                throw error;
-            });
-        },
-        
-        // Получение CSRF-токена
-        getCsrfToken() {
-            // Пытаемся получить из мета-тега
-            const metaToken = document.querySelector('meta[name="csrf-token"]');
-            if (metaToken) {
-                return metaToken.getAttribute('content');
-            }
-            
-            // Пытаемся получить из скрытого поля
-            const inputToken = document.querySelector('input[name="csrf_token"]');
-            if (inputToken) {
-                return inputToken.value;
-            }
-            
-            // Возвращаем null, если токен не найден
-            return null;
-        },
-        
-        // Привязка событий к DOM элементам.
-        // Обработчики вешаются на существующие узлы: cloneNode() ломал ссылки VDOM.
-        bindEvents(id) {
-            const component = this.getComponent(id);
-            if (!component || !component.element || 
-                typeof component.element.querySelectorAll !== 'function') return;
-            
-            const bind = (element, eventType, methodName, args, modifiers = [], argsExpression = '') => {
-                if (!methodName) return;
-                if (!element._atomicEvents) {
-                    element._atomicEvents = {};
-                }
-                
-                // Снимаем старый обработчик этого типа, если он был
-                if (element._atomicEvents[eventType]) {
-                    element.removeEventListener(eventType, element._atomicEvents[eventType]);
-                }
-                
-                const handler = (e) => {
-                    if (modifiers.includes('prevent')) e.preventDefault();
-                    if (modifiers.includes('stop')) e.stopPropagation();
-                    
-                    // Встроенный v-model: обновляет вложенный путь state
-                    if (methodName === '__atomic_update') {
-                        const prop = args && args.prop;
-                        if (prop && e.target) {
-                            const parts = prop.split('.');
-                            let target = component.state;
-                            for (let i = 0; i < parts.length - 1; i++) {
-                                target = target[parts[i]];
-                                if (!target) return;
-                            }
-                            target[parts[parts.length - 1]] = e.target.type === 'checkbox'
-                                ? e.target.checked
-                                : e.target.value;
-                        }
-                        return;
+
+                const method = component.methods[methodName];
+                if (typeof method !== 'function') return;
+
+                let callArgs = args;
+                if (argsExpression) {
+                    try {
+                        callArgs = new Function(
+                            'state', 'props', 'methods', '$event',
+                            `return [${argsExpression}];`
+                        ).call(component, component.state, component.props, component.methods, event);
+                    } catch (error) {
+                        console.error('[AtomicReact] Invalid event arguments', argsExpression, error);
+                        callArgs = [];
                     }
-                    
-                    const method = component.methods && component.methods[methodName];
-                    if (typeof method !== 'function') return;
-                    
-                    let callArgs = args;
-                    if (argsExpression) {
-                        try {
-                            callArgs = new Function(
-                                'state', 'props', 'methods', 'event',
-                                `return [${argsExpression}];`
-                            ).call(component, component.state, component.props, component.methods, e);
-                        } catch (err) {
-                            console.error('[AtomicReact] Invalid event arguments:', argsExpression, err);
-                            callArgs = [];
-                        }
-                    }
-                    
-                    const result = Array.isArray(callArgs)
-                        ? method.apply(component, callArgs.concat(e))
-                        : method.call(component, callArgs, e);
-                    
-                    // Предотвращаем действие по умолчанию только при явном false
-                    if (result === false) {
-                        e.preventDefault();
-                    }
-                };
-                
-                element.addEventListener(eventType, handler);
-                element._atomicEvents[eventType] = handler;
+                }
+
+                const result = Array.isArray(callArgs)
+                    ? method.apply(component, callArgs.concat(event))
+                    : method.call(component, event);
+
+                if (result === false) event.preventDefault();
             };
-            
-            // Декларативные события: data-atomic-event + data-event-*
-            const eventElements = component.element.querySelectorAll('[data-atomic-event]');
-            eventElements.forEach(element => {
+
+            element.addEventListener(eventType, handler);
+            element._atomicEvents[eventType] = handler;
+        };
+
+        const elements = [component.element, ...component.element.querySelectorAll('*')];
+        elements.forEach(element => {
+            if (!element.getAttribute) return;
+
+            if (element.hasAttribute('data-atomic-event')) {
                 const eventType = element.getAttribute('data-event-type') || 'click';
                 const methodName = element.getAttribute('data-event-handler');
                 const rawParams = element.getAttribute('data-event-params');
@@ -569,29 +253,21 @@ const AtomicReact = (function() {
                 const modifiers = (element.getAttribute('data-event-modifiers') || '')
                     .split(',')
                     .filter(Boolean);
-                
+
                 let params = {};
                 let args = null;
+
                 if (rawParams) {
-                    try {
-                        params = JSON.parse(rawParams);
-                    } catch (e) {
-                        console.error(`[AtomicReact] Invalid event params JSON: ${rawParams}`);
+                    try { params = JSON.parse(rawParams); } catch (error) {
+                        console.error('[AtomicReact] Invalid event params', rawParams);
                     }
                 }
                 if (rawArgs) {
-                    try {
-                        args = JSON.parse(rawArgs);
-                    } catch (e) {
-                        console.error(`[AtomicReact] Invalid event args JSON: ${rawArgs}`);
+                    try { args = JSON.parse(rawArgs); } catch (error) {
+                        console.error('[AtomicReact] Invalid event args', rawArgs);
                     }
                 }
-                
-                // Поддержка @click="method(arg1, arg2)"
-                if (!args && params && Array.isArray(params.params)) {
-                    args = params.params;
-                }
-                
+
                 bind(
                     element,
                     eventType,
@@ -600,58 +276,247 @@ const AtomicReact = (function() {
                     modifiers,
                     argsExpression
                 );
+            }
+
+            Array.from(element.attributes || []).forEach(attr => {
+                if (!attr.name.startsWith('@')) return;
+                const parts = attr.name.slice(1).split('.');
+                const eventType = parts.shift();
+                const match = attr.value.match(/^\s*([\w$]+)\s*(?:\((.*)\))?\s*$/);
+                if (!match) return;
+                bind(element, eventType, match[1], null, parts);
             });
-            
-            // Сырые атрибуты @event (для шаблонов без предобработки)
-            Array.from(component.element.querySelectorAll('*')).forEach(element => {
-                Array.from(element.attributes).forEach(attr => {
-                    if (!attr.name.startsWith('@')) return;
-                    
-                    const parts = attr.name.substring(1).split('.');
-                    const eventType = parts.shift();
-                    const match = attr.value.match(/^\s*([\w$]+)\s*(?:\((.*)\))?\s*$/);
-                    if (!match) return;
-                    
-                    bind(element, eventType, match[1], null, parts);
-                });
+        });
+    }
+
+    return {
+        Component,
+        components,
+
+        createComponent(id, initialState = {}, methods = {}) {
+            if (typeof arguments[1] === 'string') {
+                const template = arguments[1];
+                const state = arguments[2] || {};
+                const componentMethods = arguments[3] || {};
+                const lifecycleHooks = arguments[4] || {};
+                const computed = arguments[5] || {};
+                const component = new Component(id, template, state, componentMethods, {}, lifecycleHooks, computed);
+                components[id] = component;
+
+                const existing = typeof document !== 'undefined' ? document.getElementById(id) : null;
+                if (existing) {
+                    component.element = existing;
+                    if (typeof AtomicVDom !== 'undefined') {
+                        component._vNode = AtomicVDom.domToVNode(existing);
+                    }
+                    bindEvents(id);
+                }
+
+                return component;
+            }
+
+            const element = document.getElementById(id);
+            if (!element) {
+                console.error(`[AtomicReact] Element with id ${id} not found`);
+                return null;
+            }
+
+            const component = new Component(id, element.innerHTML, initialState, methods);
+            component.element = element;
+            components[id] = component;
+            if (typeof AtomicVDom !== 'undefined') {
+                component._vNode = AtomicVDom.domToVNode(element);
+            }
+            bindEvents(id);
+            return component;
+        },
+
+        defineComponent(options = {}) {
+            const id = options.id || `component_${Date.now()}`;
+            const state = typeof options.data === 'function' ? options.data() : (options.data || {});
+            const component = new Component(
+                id,
+                options.template || '',
+                state,
+                options.methods || {},
+                options.props || {},
+                options.lifecycle || {},
+                options.computed || {}
+            );
+            components[id] = component;
+            return component;
+        },
+
+        getComponent(id) {
+            return components[id] || null;
+        },
+
+        getComponents() {
+            return components;
+        },
+
+        mount(componentOrId, target) {
+            const component = typeof componentOrId === 'string'
+                ? this.getComponent(componentOrId)
+                : componentOrId;
+
+            if (!component) {
+                console.error(`[AtomicReact] Component not found: ${componentOrId}`);
+                return null;
+            }
+
+            return component.mount(target);
+        },
+
+        setStore(store) {
+            currentStore = store;
+            return this;
+        },
+
+        getStore() {
+            return currentStore;
+        },
+
+        createStore(options) {
+            if (typeof AtomicStore === 'undefined') {
+                console.error('[AtomicReact] AtomicStore module is not loaded');
+                return null;
+            }
+            const store = AtomicStore.createStore(options);
+            this.setStore(store);
+            return store;
+        },
+
+        setRouter(router) {
+            currentRouter = router;
+            return this;
+        },
+
+        getRouter() {
+            return currentRouter;
+        },
+
+        createRouter(options) {
+            if (typeof AtomicRouter === 'undefined') {
+                console.error('[AtomicReact] AtomicRouter module is not loaded');
+                return null;
+            }
+            const router = AtomicRouter.createRouter(options);
+            this.setRouter(router);
+            return router;
+        },
+
+        updateComponent(id, newState = {}) {
+            const component = this.getComponent(id);
+            return component ? component.setState(newState) : undefined;
+        },
+
+        updateComponentHTML(id, html) {
+            const component = this.getComponent(id);
+            if (!component || !component.element) return;
+
+            if (typeof AtomicVDom === 'undefined') {
+                component.element.innerHTML = html;
+                bindEvents(id);
+                return;
+            }
+
+            const newVNode = AtomicVDom.createVNode(html);
+            if (!newVNode) {
+                component.element.innerHTML = '';
+                component._vNode = null;
+                return;
+            }
+            if (component._vNode && component.element.parentNode) {
+                const root = AtomicVDom.updateDOM(component.element.parentNode, component._vNode, newVNode, 0);
+                if (root) component.element = root;
+                component._vNode = newVNode;
+                bindEvents(id);
+            }
+        },
+
+        sendToServer(componentId, action, params) {
+            const csrfToken = this.getCsrfToken();
+            const config = (typeof window !== 'undefined' && window.AtomicReactConfig) || {};
+            const handlerUrl = config.handlerUrl || 'atomic_handler.php';
+            const data = { id: componentId, action, params };
+            if (csrfToken) data.csrf_token = csrfToken;
+
+            return fetch(handlerUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-Token': csrfToken || ''
+                },
+                body: JSON.stringify(data)
+            }).then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
             });
         },
-        
-        // Экспорт вспомогательных модулей (с проверкой наличия)
+
+        sendBatchToServer(requests) {
+            const csrfToken = this.getCsrfToken();
+            const config = (typeof window !== 'undefined' && window.AtomicReactConfig) || {};
+            const handlerUrl = config.batchHandlerUrl || 'batch_handler.php';
+            const data = { batch: requests };
+            if (csrfToken) data.csrf_token = csrfToken;
+
+            return fetch(handlerUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-Token': csrfToken || ''
+                },
+                body: JSON.stringify(data)
+            }).then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
+            });
+        },
+
+        getCsrfToken() {
+            if (typeof document === 'undefined') return null;
+            const meta = document.querySelector('meta[name="csrf-token"]');
+            if (meta) return meta.getAttribute('content');
+            const input = document.querySelector('input[name="csrf_token"]');
+            return input ? input.value : null;
+        },
+
+        bindEvents,
+
         VDom: typeof AtomicVDom !== 'undefined' ? AtomicVDom : null,
         Router: typeof AtomicRouter !== 'undefined' ? AtomicRouter : null,
         Store: typeof AtomicStore !== 'undefined' ? AtomicStore : null,
         Lifecycle: typeof AtomicLifecycle !== 'undefined' ? AtomicLifecycle : null,
         Renderer: typeof AtomicRenderer !== 'undefined' ? AtomicRenderer : null,
-        
-        // Создание нового шаблона
+
         createTemplate(str) {
             return str;
         },
-        
-        // Вспомогательная функция для типизации пропсов компонента
-        defineProps(propsObject) {
-            return propsObject;
+
+        defineProps(props) {
+            return props;
         },
-        
-        // Добавление директивы
+
         directives: {
-            directives: {},
+            registry: {},
             add(name, directive) {
-                this.directives[name] = directive;
+                this.registry[name] = directive;
+                return this;
             },
             get(name) {
-                return this.directives[name];
+                return this.registry[name];
             }
         },
-        
-        // Система плагинов
+
         use(plugin, options = {}) {
-            if (typeof plugin === 'undefined') {
+            if (!plugin) {
                 console.error('[AtomicReact] Cannot use undefined plugin');
                 return this;
             }
-            
             if (typeof plugin.install === 'function') {
                 plugin.install(this, options);
             } else if (typeof plugin === 'function') {

@@ -5,7 +5,6 @@
 
 class AtomicAuth {
     private static $authTokens = [];
-    private static $sessionSecret = '';
     private static $authUsers = [];
     private static $initialized = false;
     
@@ -15,9 +14,6 @@ class AtomicAuth {
      * @param array $options Параметры инициализации
      */
     public static function init($options = []) {
-        // Настройка секретного ключа для сессий
-        self::$sessionSecret = $options['secret'] ?? self::generateSecret();
-        
         // Загрузка списка пользователей, если указан файл
         if (isset($options['usersFile']) && file_exists($options['usersFile'])) {
             self::$authUsers = json_decode(file_get_contents($options['usersFile']), true) ?? [];
@@ -47,15 +43,6 @@ class AtomicAuth {
         self::restoreAuth();
         
         self::$initialized = true;
-    }
-    
-    /**
-     * Генерация секретного ключа
-     * 
-     * @return string Случайный секретный ключ
-     */
-    private static function generateSecret() {
-        return bin2hex(random_bytes(32));
     }
     
     /**
@@ -276,9 +263,7 @@ class AtomicAuth {
         
         // Если токен не указан, берем его из заголовка запроса
         if ($token === null) {
-            $headers = function_exists('getallheaders')
-                ? getallheaders()
-                : (class_exists('AtomicReact') ? AtomicReact::getAllHeaders() : []);
+            $headers = class_exists('AtomicReact') ? AtomicReact::getAllHeaders() : [];
             $token = '';
             foreach ($headers as $name => $value) {
                 if (strcasecmp($name, 'Authorization') === 0) {
@@ -382,13 +367,8 @@ class AtomicAuth {
      * @return bool Успешность операции
      */
     public static function saveUsersToFile($filePath) {
-        try {
-            $json = json_encode(self::$authUsers, JSON_PRETTY_PRINT);
-            return file_put_contents($filePath, $json) !== false;
-        } catch (Exception $e) {
-            error_log("Error saving users file: " . $e->getMessage());
-            return false;
-        }
+        $json = json_encode(self::$authUsers, JSON_PRETTY_PRINT);
+        return @file_put_contents($filePath, $json) !== false;
     }
     
     /**
@@ -402,14 +382,10 @@ class AtomicAuth {
             return false;
         }
         
-        try {
-            $data = json_decode(file_get_contents($filePath), true);
-            if ($data) {
-                self::$authUsers = $data;
-                return true;
-            }
-        } catch (Exception $e) {
-            error_log("Error loading users file: " . $e->getMessage());
+        $data = json_decode(@file_get_contents($filePath), true);
+        if (is_array($data) && $data) {
+            self::$authUsers = $data;
+            return true;
         }
         
         return false;

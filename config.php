@@ -12,11 +12,12 @@ class AtomicReactConfig {
         $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http';
         
         // Определяем хост
-        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
         
         // Базовый путь из URL
-        $basePath = rtrim(dirname($_SERVER['SCRIPT_NAME']), '/');
-        
+        $basePath = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? ''));
+        $basePath = rtrim($basePath, '/');
+
         return "$protocol://$host$basePath";
     }
     
@@ -25,11 +26,7 @@ class AtomicReactConfig {
      * на основе расположения файла config.php
      */
     public static function autodetectBasePath() {
-        // Получаем абсолютный путь к директории с этим файлом
-        $configDir = __DIR__;
-        
-        // Удаляем обратную косую черту в конце пути, если она есть
-        return rtrim($configDir, '/\\');
+        return rtrim(__DIR__, '/\\');
     }
     
     /**
@@ -43,9 +40,4 @@ class AtomicReactConfig {
             'version' => '1.0.0'
         ];
     }
-}
-
-// Автоматически устанавливаем базовый путь для AtomicReact, если класс загружен
-if (class_exists('AtomicReact')) {
-    AtomicReact::setBasePath(AtomicReactConfig::autodetectBasePath());
 }

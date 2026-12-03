@@ -1,16 +1,14 @@
 <?php
 
-// Подключаем конфигурацию, если файл существует
-$configPath = __DIR__ . '/config.php';
-if (file_exists($configPath)) {
-    require_once $configPath;
-}
+// Подключаем конфигурацию
+require_once __DIR__ . '/config.php';
 
 class AtomicComponent {
     protected $id;
     protected $state;
     protected $props;
     protected $template;
+    protected static $csrfMetaRendered = false;
 
     public function __construct($props = [], $initialState = []) {
         $this->id = uniqid('atomic_');
@@ -56,7 +54,14 @@ class AtomicComponent {
 
     public function toHTML() {
         $html = $this->render();
-        $wrappedHtml = "<div id='{$this->id}' data-atomic-component>{$html}</div>";
+        $id = htmlspecialchars($this->id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $csrfMeta = '';
+        if (!self::$csrfMetaRendered) {
+            $token = htmlspecialchars(AtomicReact::generateCsrfToken(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $csrfMeta = "<meta name='csrf-token' content='{$token}'>";
+            self::$csrfMetaRendered = true;
+        }
+        $wrappedHtml = "{$csrfMeta}<div id='{$id}' data-atomic-component>{$html}</div>";
         $script = $this->generateJS();
         return $wrappedHtml . $script;
     }
@@ -64,25 +69,25 @@ class AtomicComponent {
     protected function generateJS() {
         $jsMethods = $this->getJSMethods();
         $jsMethodsCode = '';
-        
+
         foreach ($jsMethods as $method => $code) {
-            $jsMethodsCode .= "'{$method}': {$code},";
+            $jsMethodsCode .= json_encode((string) $method) . ": {$code},";
         }
-        
+
         // Сериализуем состояние для гидратации.
         // JSON_HEX_TAG не дает </script> закрыть inline-скрипт.
         $serializedState = json_encode(
             $this->state,
             JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
         );
-        
+        $id = json_encode($this->id);
+
         return "<script>
             document.addEventListener('DOMContentLoaded', function() {
-                // Используем новое API с шаблоном, который соответствует рендеру на сервере
                 AtomicReact.createComponent(
-                    '{$this->id}', 
-                    document.getElementById('{$this->id}').innerHTML,
-                    {$serializedState}, 
+                    {$id},
+                    document.getElementById({$id}).innerHTML,
+                    {$serializedState},
                     { {$jsMethodsCode} }
                 );
             });
@@ -95,7 +100,7 @@ class AtomicReact {
     private static $basePath = '';
     private static $baseUrl = '';
     private static $config = null;
-    
+
     // Инициализация с учетом конфигурации
     public static function init($config = null) {
         if ($config) {
@@ -106,129 +111,171 @@ class AtomicReact {
             if (isset($config['baseUrl'])) {
                 self::setBaseUrl($config['baseUrl']);
             }
-        } else if (class_exists('AtomicReactConfig')) {
-            // Автоматическая конфигурация, если определен класс конфигурации
+        } else {
             self::$config = AtomicReactConfig::getConfig();
             self::setBasePath(self::$config['basePath']);
             self::setBaseUrl(self::$config['baseUrl']);
-        } else {
-            // Установка стандартных значений
-            $scriptDir = dirname($_SERVER['SCRIPT_FILENAME']);
-            self::setBasePath(realpath($scriptDir . '/../'));
-            
-            // Определение базового URL
-            $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http';
-            $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-            $scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
-            $baseUrl = $protocol . '://' . $host . dirname($scriptName);
-            self::setBaseUrl($baseUrl);
         }
-        
+
+        self::loadComponentDefinitions();
         return self::$config;
     }
-    
+
+    private static function ensureSession() {
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+        }
+    }
+
+    private static function loadComponentDefinitions() {
+        $bootstrap = self::getBasePath() . DIRECTORY_SEPARATOR . 'components.php';
+        if (is_file($bootstrap)) {
+            require_once $bootstrap;
+        }
+    }
+
     // Устанавливаем базовый путь к JS файлам (файловая система)
     public static function setBasePath($path) {
         self::$basePath = rtrim($path, '/\\');
     }
-    
+
     // Получаем базовый путь
     public static function getBasePath() {
         return self::$basePath ?: '.';
     }
-    
+
     // Устанавливаем базовый URL для JS файлов (в браузере)
     public static function setBaseUrl($url) {
         self::$baseUrl = rtrim($url, '/');
     }
-    
+
     // Получаем базовый URL
     public static function getBaseUrl() {
         // Если URL не задан, используем путь к файлам
         if (!self::$baseUrl) {
-            $scriptDir = dirname($_SERVER['SCRIPT_NAME']);
-            return $scriptDir;
+            $scriptDir = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? ''));
+            return $scriptDir === '/' ? '' : $scriptDir;
         }
-        
+
         return self::$baseUrl;
     }
 
     public static function registerComponent($component) {
         self::$components[$component->getId()] = $component;
+        self::ensureSession();
+        $_SESSION['atomic_components'][$component->getId()] = [
+            'class' => get_class($component),
+            'props' => $component->getProps(),
+            'state' => $component->getState()
+        ];
         return $component;
     }
-    
+
     public static function getComponent($id) {
-        return self::$components[$id] ?? null;
+        if (isset(self::$components[$id])) {
+            return self::$components[$id];
+        }
+
+        self::ensureSession();
+        $descriptor = $_SESSION['atomic_components'][$id] ?? null;
+        if (!$descriptor) {
+            return null;
+        }
+
+        $class = $descriptor['class'] ?? '';
+        if (!is_string($class) || !class_exists($class)) {
+            throw new Exception("Component class is not available: {$class}");
+        }
+
+        $component = new $class($descriptor['props'] ?? [], $descriptor['state'] ?? []);
+        if (!$component instanceof AtomicComponent) {
+            throw new Exception("Invalid component class: {$class}");
+        }
+
+        self::$components[$id] = $component;
+        return $component;
     }
-    
-    public static function handleAjaxRequest() {
-        $data = json_decode(file_get_contents('php://input'), true);
-        
+
+    public static function syncComponent($component) {
+        $id = $component->getId();
+        $_SESSION['atomic_components'][$id] = [
+            'class' => get_class($component),
+            'props' => $component->getProps(),
+            'state' => $component->getState()
+        ];
+    }
+
+    public static function handleAjaxRequest($data = null) {
+        if ($data === null) {
+            $data = json_decode(file_get_contents('php://input'), true);
+        }
+
         if (!$data) {
             throw new Exception('Invalid JSON data');
         }
-        
+
         // Проверка CSRF-токена для повышения безопасности
         self::verifyCsrfToken($data);
-        
+
         $id = $data['id'] ?? '';
         $action = $data['action'] ?? '';
         $params = $data['params'] ?? [];
-        
+
         $component = self::getComponent($id);
         if (!$component) {
             throw new Exception('Component not found: ' . $id);
         }
-        
+
         switch ($action) {
             case 'getState':
                 return ['state' => $component->getState()];
-                
+
             case 'setState':
                 $component->setState($params);
+                self::syncComponent($component);
                 return [
                     'state' => $component->getState(),
                     'html' => $component->render()
                 ];
-                
+
             case 'executeMethod':
                 $methodName = $params['method'] ?? '';
                 $methodParams = $params['params'] ?? [];
-                
+
                 // Проверяем, существует ли метод у компонента
                 $methods = $component->getJSMethods();
                 if (!isset($methods[$methodName])) {
                     throw new Exception('Method not found: ' . $methodName);
                 }
-                
+
                 // Ищем PHP-обработчик для метода
                 $phpHandlerName = 'handle' . ucfirst($methodName);
                 $result = null;
-                
+
                 if (method_exists($component, $phpHandlerName)) {
                     try {
                         // Вызываем PHP-обработчик
                         $result = call_user_func_array(
-                            [$component, $phpHandlerName], 
+                            [$component, $phpHandlerName],
                             [$methodParams, $_REQUEST]
                         );
                     } catch (Throwable $e) {
                         throw new Exception('Error executing method handler: ' . $e->getMessage());
                     }
                 }
-                
+
+                self::syncComponent($component);
                 return [
                     'state' => $component->getState(),
                     'html' => $component->render(),
                     'result' => $result
                 ];
-                
+
             default:
                 throw new Exception('Unknown action: ' . $action);
         }
     }
-    
+
     /**
      * Проверка CSRF-токена для защиты от CSRF-атак
      *
@@ -240,10 +287,10 @@ class AtomicReact {
         if (defined('ATOMIC_DISABLE_CSRF') && ATOMIC_DISABLE_CSRF) {
             return;
         }
-        
+
         // Проверяем наличие CSRF-токена
         $csrfToken = $data['csrf_token'] ?? null;
-        
+
         // Если токен отсутствует, проверяем заголовок (без учета регистра)
         if (!$csrfToken) {
             $headers = self::getAllHeaders();
@@ -254,30 +301,32 @@ class AtomicReact {
                 }
             }
         }
-        
+
         // Если сессия не активна, стартуем её
         if (session_status() !== PHP_SESSION_ACTIVE) {
             session_start();
         }
-        
+
         // Проверяем токен (hash_equals защищает от timing-атак)
-        if (!$csrfToken || !isset($_SESSION['atomic_csrf_token']) || 
+        if (!$csrfToken || !isset($_SESSION['atomic_csrf_token']) ||
             !hash_equals($_SESSION['atomic_csrf_token'], (string) $csrfToken)) {
-            
+
             throw new Exception('Invalid CSRF token');
         }
     }
-    
+
     /**
      * Получение всех HTTP-заголовков (кроссплатформенная замена для getallheaders)
-     * 
+     *
      * @return array Массив заголовков
      */
     public static function getAllHeaders() {
         if (function_exists('getallheaders')) {
+            // @codeCoverageIgnoreStart
             return getallheaders();
+            // @codeCoverageIgnoreEnd
         }
-        
+
         $headers = [];
         foreach ($_SERVER as $name => $value) {
             if (substr($name, 0, 5) === 'HTTP_') {
@@ -288,43 +337,45 @@ class AtomicReact {
                 $headers[$name] = $value;
             }
         }
-        
+
         return $headers;
     }
-    
+
     /**
      * Создание CSRF-токена и сохранение его в сессии
-     * 
+     *
      * @return string CSRF-токен
      */
     public static function generateCsrfToken() {
         if (session_status() !== PHP_SESSION_ACTIVE) {
             session_start();
         }
-        
+
         if (!isset($_SESSION['atomic_csrf_token'])) {
             $_SESSION['atomic_csrf_token'] = bin2hex(random_bytes(32));
         }
-        
+
         return $_SESSION['atomic_csrf_token'];
     }
-    
+
     /**
      * Проверка совместимости с версией PHP
-     * 
+     *
      * @return bool Совместимость с текущей версией PHP
      */
     public static function checkPhpCompatibility() {
         $minVersion = '7.2.0';
-        
+
         if (version_compare(PHP_VERSION, $minVersion, '<')) {
+            // @codeCoverageIgnoreStart
             trigger_error(
                 'AtomicReact requires PHP version ' . $minVersion . ' or higher. Current version: ' . PHP_VERSION,
                 E_USER_WARNING
             );
             return false;
+            // @codeCoverageIgnoreEnd
         }
-        
+
         return true;
     }
 
@@ -338,7 +389,7 @@ class AtomicReact {
             "<script src='{$baseUrl}/js/client-renderer.js'></script>"
         ];
     }
-    
+
     // Метод для включения модулей с использованием URL вместо пути
     public static function renderClientLib() {
         $baseUrl = self::getBaseUrl();
@@ -346,7 +397,7 @@ class AtomicReact {
         $scripts[] = "<script src='{$baseUrl}/js/atomic.js'></script>";
         return implode("\n", $scripts);
     }
-    
+
     // Метод для включения всех модулей фреймворка
     public static function renderFullLib() {
         $baseUrl = self::getBaseUrl();
@@ -366,12 +417,12 @@ class AtomicReact {
         $scripts[] = "<script src='{$baseUrl}/js/atomic.js'></script>";
         return implode("\n", $scripts);
     }
-    
+
     // Метод для включения только необходимых модулей
     public static function renderModules($modules = []) {
         $baseUrl = self::getBaseUrl();
         $scripts = self::renderBaseScripts();
-        
+
         $availableModules = [
             'store' => 'state-management.js',
             'router' => 'router.js',
@@ -382,16 +433,16 @@ class AtomicReact {
             'devtools' => 'devtools.js',
             'hydration' => 'hydration.js'
         ];
-        
+
         foreach ($modules as $module) {
             if (isset($availableModules[$module])) {
                 $scripts[] = "<script src='{$baseUrl}/js/{$availableModules[$module]}'></script>";
             }
         }
-        
+
         // atomic.js подключается последним, чтобы увидеть все модули
         $scripts[] = "<script src='{$baseUrl}/js/atomic.js'></script>";
-        
+
         return implode("\n", $scripts);
     }
 }

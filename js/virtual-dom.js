@@ -1,264 +1,237 @@
 const AtomicVDom = (function() {
-    // Создание виртуального узла из html строки или DOM узла
-    function createVNode(nodeOrHtml) {
-        if (typeof nodeOrHtml === 'string') {
-            const tempDiv = document.createElement('div');
-            tempDiv.innerHTML = nodeOrHtml;
-            // Шаблон может начинаться с пробелов/переводов строк
-            const first = Array.from(tempDiv.childNodes).find(node =>
-                node.nodeType === 1 || (node.nodeType === 3 && node.nodeValue.trim() !== '')
-            );
-            return domToVNode(first || tempDiv.firstChild);
-        } else {
-            return domToVNode(nodeOrHtml);
-        }
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const XLINK_NS = 'http://www.w3.org/1999/xlink';
+    const BOOLEAN_ATTRS = new Set(['disabled', 'required', 'readonly', 'selected', 'multiple', 'checked', 'hidden']);
+
+    function isSvgName(type) {
+        return ['svg', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline',
+            'polygon', 'g', 'text', 'tspan', 'defs', 'use', 'symbol', 'mask',
+            'clipPath', 'filter', 'linearGradient', 'radialGradient', 'stop',
+            'pattern', 'foreignObject'].includes(type);
     }
-    
-    // Преобразование DOM узла в виртуальный узел
-    function domToVNode(domNode) {
-        if (!domNode) return null;
-        if (domNode.nodeType !== 1 && domNode.nodeType !== 3) return null;
-        
-        if (domNode.nodeType === 3) {
-            return { type: 'text', value: domNode.nodeValue, dom: domNode };
+
+    function createVNode(source) {
+        if (typeof source !== 'string') {
+            return domToVNode(source);
         }
-        
-        const vNode = {
-            type: domNode.nodeName.toLowerCase(),
-            props: {},
-            children: [],
-            dom: domNode,
-            key: null
-        };
-        
-        // Копирование атрибутов
-        Array.from(domNode.attributes || []).forEach(attr => {
+
+        const template = document.createElement('template');
+        template.innerHTML = source;
+
+        const nodes = Array.from(template.content.childNodes).filter(node => {
+            if (node.nodeType === 1) return true;
+            return node.nodeType === 3 && node.nodeValue.trim() !== '';
+        });
+
+        if (nodes.length === 0) return null;
+        if (nodes.length > 1) {
+            throw new Error('[AtomicVDom] Template must have exactly one root node');
+        }
+
+        return domToVNode(nodes[0]);
+    }
+
+    function domToVNode(node) {
+        if (!node) return null;
+
+        if (node.nodeType === 3) {
+            return { type: 'text', value: node.nodeValue, dom: node };
+        }
+
+        if (node.nodeType !== 1) return null;
+
+        const props = {};
+        let key = null;
+
+        Array.from(node.attributes || []).forEach(attr => {
             if (attr.name === 'key') {
-                vNode.key = attr.value;
+                key = attr.value;
             } else {
-                vNode.props[attr.name] = attr.value;
+                props[attr.name] = attr.value;
             }
         });
-        
-        // Рекурсивное создание дочерних vNode
-        Array.from(domNode.childNodes || []).forEach(child => {
+
+        const children = [];
+        Array.from(node.childNodes || []).forEach(child => {
             const childVNode = domToVNode(child);
-            if (childVNode) {
-                vNode.children.push(childVNode);
-            }
+            if (childVNode) children.push(childVNode);
         });
-        
-        return vNode;
+
+        return {
+            type: node.nodeName.toLowerCase(),
+            props,
+            children,
+            key,
+            dom: node
+        };
     }
-    
-    // Создание DOM элемента из виртуального узла с поддержкой SVG
-    function createDOMElement(vNode) {
+
+    function createDOMElement(vNode, parentIsSvg = false) {
         if (vNode.type === 'text') {
-            const textNode = document.createTextNode(vNode.value);
-            vNode.dom = textNode;
-            return textNode;
+            vNode.dom = document.createTextNode(vNode.value);
+            return vNode.dom;
         }
-        
-        // Проверяем, является ли узел SVG элементом
-        const isSvg = vNode.isSvg === true ||
-                      vNode.type === 'svg' || 
-                      (typeof AtomicSVGSupport !== 'undefined' && 
-                       AtomicSVGSupport.isSVGTag(vNode.type));
-                       
-        let element;
-        
-        if (isSvg) {
-            // Создаем элемент с SVG-неймспейсом
-            element = document.createElementNS('http://www.w3.org/2000/svg', vNode.type);
-            
-            // Применяем атрибуты с учетом особенностей SVG
-            for (const [key, value] of Object.entries(vNode.props || {})) {
-                if (key === 'key') continue; // Пропускаем служебный атрибут key
-                
-                // Обработка SVG-специфичных атрибутов
-                if (key.startsWith('xlink:')) {
-                    element.setAttributeNS('http://www.w3.org/1999/xlink', key, value);
-                } else {
-                    // Некоторые атрибуты в SVG должны быть в camelCase
-                    const adjustedKey = key.replace(/-([a-z])/g, (g) => g[1].toUpperCase());
-                    element.setAttribute(adjustedKey, value);
-                }
-            }
-        } else {
-            // Создаем обычный HTML элемент
-            element = document.createElement(vNode.type);
-            
-            // Применяем атрибуты
-            for (const [key, value] of Object.entries(vNode.props || {})) {
-                if (key.startsWith('on') && typeof value === 'function') {
-                    const eventName = key.substring(2).toLowerCase();
-                    element.addEventListener(eventName, value);
-                } else if (key === 'key') {
-                    // Пропускаем служебный атрибут key
-                    continue;
-                } else if (value === false || value === null || value === undefined) {
-                    // Пропускаем false/null/undefined атрибуты
-                    continue;
-                } else if (value === true) {
-                    // Булевы атрибуты без значения
-                    element.setAttribute(key, '');
-                } else {
-                    element.setAttribute(key, value);
-                }
-            }
-        }
-        
-        // Создание дочерних элементов с учетом SVG-контекста
-        (vNode.children || []).forEach(childVNode => {
-            // Если родитель - SVG, то и дочерние элементы тоже SVG
-            if (isSvg && childVNode.type !== 'text') {
-                childVNode.isSvg = true;
-            }
-            
-            const childElement = createDOMElement(childVNode);
-            element.appendChild(childElement);
-        });
-        
+
+        const svg = parentIsSvg || vNode.isSvg === true || isSvgName(vNode.type);
+        const element = svg
+            ? document.createElementNS(SVG_NS, vNode.type)
+            : document.createElement(vNode.type);
+
         vNode.dom = element;
+        updateAttributes(element, {}, vNode.props || {}, svg);
+
+        (vNode.children || []).forEach(child => {
+            element.appendChild(createDOMElement(child, svg));
+        });
+
         return element;
     }
-    
-    // Основной алгоритм согласования (diff)
-    function updateDOM(parent, oldVNode, newVNode, index = 0) {
-        // Если новый узел отсутствует - удаляем старый
+
+    function setAttribute(element, key, value, svg) {
+        if (key === 'key') return;
+
+        if (key.startsWith('on') && typeof value === 'function') {
+            const eventName = key.slice(2).toLowerCase();
+            element.addEventListener(eventName, value);
+            return;
+        }
+
+        if (value === false || value === null || value === undefined) {
+            element.removeAttribute(key);
+            return;
+        }
+
+        if (BOOLEAN_ATTRS.has(key) && key !== 'value' && key !== 'checked' && key !== 'selected') {
+            element.setAttribute(key, '');
+            return;
+        }
+
+        if (key === 'value' && 'value' in element) {
+            element.value = value;
+        } else if (key === 'checked' && 'checked' in element) {
+            element.checked = Boolean(value);
+        } else if (key === 'selected' && 'selected' in element) {
+            element.selected = Boolean(value);
+        } else if (svg && key.startsWith('xlink:')) {
+            element.setAttributeNS(XLINK_NS, key, value);
+        } else {
+            element.setAttribute(key, value === true ? '' : value);
+        }
+    }
+
+    function updateAttributes(element, oldProps, newProps, svg = false) {
+        Object.keys(oldProps).forEach(key => {
+            if (key in newProps) return;
+
+            const oldValue = oldProps[key];
+            if (key.startsWith('on') && typeof oldValue === 'function') {
+                element.removeEventListener(key.slice(2).toLowerCase(), oldValue);
+            } else if (svg && key.startsWith('xlink:')) {
+                element.removeAttributeNS(XLINK_NS, key.replace('xlink:', ''));
+            } else {
+                element.removeAttribute(key);
+            }
+        });
+
+        Object.keys(newProps).forEach(key => {
+            const oldValue = oldProps[key];
+            const newValue = newProps[key];
+            if (Object.is(oldValue, newValue)) return;
+
+            if (key.startsWith('on') && typeof oldValue === 'function') {
+                element.removeEventListener(key.slice(2).toLowerCase(), oldValue);
+            }
+
+            setAttribute(element, key, newValue, svg);
+        });
+    }
+
+    function sameNode(oldVNode, newVNode) {
+        return oldVNode.type === newVNode.type &&
+            String(oldVNode.key) === String(newVNode.key);
+    }
+
+    function updateChildren(parent, oldChildren, newChildren, svg) {
+        const keyed = new Map();
+        const unkeyed = [];
+
+        oldChildren.forEach(child => {
+            if (child.key !== null && child.key !== undefined) {
+                keyed.set(String(child.key), child);
+            } else {
+                unkeyed.push(child);
+            }
+        });
+
+        const used = new Set();
+        let unkeyedIndex = 0;
+
+        newChildren.forEach((newChild, index) => {
+            let oldChild = null;
+
+            if (newChild.key !== null && newChild.key !== undefined) {
+                oldChild = keyed.get(String(newChild.key)) || null;
+            } else if (unkeyed[unkeyedIndex]) {
+                oldChild = unkeyed[unkeyedIndex++];
+            }
+
+            if (oldChild && sameNode(oldChild, newChild)) {
+                used.add(oldChild);
+                updateDOM(parent, oldChild, newChild, index, svg);
+                const current = parent.childNodes[index];
+                if (oldChild.dom !== current) {
+                    parent.insertBefore(oldChild.dom, current || null);
+                }
+            } else {
+                const element = createDOMElement(newChild, svg);
+                const reference = parent.childNodes[index] || null;
+                parent.insertBefore(element, reference);
+            }
+        });
+
+        oldChildren.forEach(oldChild => {
+            if (!used.has(oldChild) && oldChild.dom && oldChild.dom.parentNode === parent) {
+                parent.removeChild(oldChild.dom);
+            }
+        });
+    }
+
+    function updateDOM(parent, oldVNode, newVNode, index = 0, parentIsSvg = false) {
         if (!newVNode) {
             if (oldVNode && oldVNode.dom && oldVNode.dom.parentNode === parent) {
                 parent.removeChild(oldVNode.dom);
             }
-            return;
+            return null;
         }
-        
-        // Если старый узел отсутствует - добавляем новый
+
         if (!oldVNode) {
-            const newElement = createDOMElement(newVNode);
-            if (parent.childNodes[index]) {
-                parent.insertBefore(newElement, parent.childNodes[index]);
-            } else {
-                parent.appendChild(newElement);
-            }
-            return;
+            const element = createDOMElement(newVNode, parentIsSvg);
+            const reference = parent.childNodes[index] || null;
+            parent.insertBefore(element, reference);
+            return element;
         }
-        
-        // Если узлы разных типов - заменяем старый на новый
-        if (oldVNode.type !== newVNode.type) {
-            const newElement = createDOMElement(newVNode);
-            parent.replaceChild(newElement, oldVNode.dom);
-            return;
+
+        if (!sameNode(oldVNode, newVNode)) {
+            const element = createDOMElement(newVNode, parentIsSvg);
+            parent.replaceChild(element, oldVNode.dom);
+            return element;
         }
-        
-        // Для текстовых узлов просто обновляем содержимое
+
         if (newVNode.type === 'text') {
             if (oldVNode.value !== newVNode.value) {
                 oldVNode.dom.nodeValue = newVNode.value;
             }
             newVNode.dom = oldVNode.dom;
-            return;
+            return newVNode.dom;
         }
-        
-        // Обновляем DOM-элемент для нового узла
+
         newVNode.dom = oldVNode.dom;
-        
-        // Обновляем атрибуты
-        updateAttributes(oldVNode.dom, oldVNode.props || {}, newVNode.props || {});
-        
-        const oldChildren = oldVNode.children || [];
-        const newChildren = newVNode.children || [];
-        const container = oldVNode.dom;
-        const used = new Set();
-        
-        newChildren.forEach((newChild, i) => {
-            let oldChild = null;
-            
-            if (newChild.key !== null && newChild.key !== undefined) {
-                oldChild = oldChildren.find(child => 
-                    !used.has(child) && String(child.key) === String(newChild.key)
-                ) || null;
-            } else if (oldChildren[i] && !used.has(oldChildren[i]) &&
-                       (oldChildren[i].key === null || oldChildren[i].key === undefined)) {
-                oldChild = oldChildren[i];
-            }
-            
-            if (oldChild) {
-                used.add(oldChild);
-                updateDOM(container, oldChild, newChild, i);
-                
-                // Восстанавливаем порядок после перестановки
-                const reference = container.childNodes[i] || null;
-                if (oldChild.dom !== reference) {
-                    container.insertBefore(oldChild.dom, reference);
-                }
-            } else {
-                const newElement = createDOMElement(newChild);
-                const reference = container.childNodes[i] || null;
-                container.insertBefore(newElement, reference);
-            }
-        });
-        
-        // Удаляем старые узлы, которых нет в новом дереве
-        oldChildren.forEach(oldChild => {
-            if (!used.has(oldChild) && oldChild.dom && oldChild.dom.parentNode === container) {
-                container.removeChild(oldChild.dom);
-            }
-        });
+        const svg = parentIsSvg || isSvgName(newVNode.type);
+        updateAttributes(newVNode.dom, oldVNode.props || {}, newVNode.props || {}, svg);
+        updateChildren(newVNode.dom, oldVNode.children || [], newVNode.children || [], svg);
+        return newVNode.dom;
     }
-    
-    // Обновление атрибутов DOM элемента с учетом SVG
-    function updateAttributes(element, oldProps, newProps) {
-        // Проверка на SVG-элемент
-        const isSvg = element.namespaceURI === 'http://www.w3.org/2000/svg';
-        
-        // Удаляем старые атрибуты, которых нет в новом узле
-        for (const [key, value] of Object.entries(oldProps)) {
-            if (!(key in newProps)) {
-                if (key.startsWith('on') && typeof value === 'function') {
-                    const eventName = key.substring(2).toLowerCase();
-                    element.removeEventListener(eventName, value);
-                } else if (isSvg && key.startsWith('xlink:')) {
-                    element.removeAttributeNS('http://www.w3.org/1999/xlink', key.replace('xlink:', ''));
-                } else {
-                    element.removeAttribute(key);
-                }
-            }
-        }
-        
-        // Добавляем/обновляем новые атрибуты
-        for (const [key, value] of Object.entries(newProps)) {
-            // Пропускаем "key" атрибут, это специальное свойство для алгоритма
-            if (key === 'key') continue;
-            
-            if (oldProps[key] !== value) {
-                if (key.startsWith('on')) {
-                    const eventName = key.substring(2).toLowerCase();
-                    if (typeof value !== 'function') {
-                        element.setAttribute(key, value);
-                    } else {
-                        if (typeof oldProps[key] === 'function') {
-                            element.removeEventListener(eventName, oldProps[key]);
-                        }
-                        element.addEventListener(eventName, value);
-                    }
-                } else if (isSvg && key.startsWith('xlink:')) {
-                    // SVG-специфичные атрибуты с неймспейсом
-                    element.setAttributeNS('http://www.w3.org/1999/xlink', key, value);
-                } else {
-                    // Обработка булевых атрибутов
-                    if (value === true) {
-                        element.setAttribute(key, '');
-                    } else if (value === false || value === null || value === undefined) {
-                        element.removeAttribute(key);
-                    } else {
-                        element.setAttribute(key, value);
-                    }
-                }
-            }
-        }
-    }
-    
+
     return {
         createVNode,
         domToVNode,

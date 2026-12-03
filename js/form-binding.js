@@ -24,7 +24,10 @@ const AtomicForms = (function() {
             }
             
             // Добавляем обработчик события для обновления состояния
-            input.addEventListener('input', (e) => {
+            const eventName = input.tagName === 'SELECT' || input.type === 'checkbox' || input.type === 'radio'
+                ? 'change'
+                : 'input';
+            input.addEventListener(eventName, () => {
                 let value;
                 
                 if (input.type === 'checkbox') {
@@ -92,12 +95,17 @@ const AtomicForms = (function() {
     function setInputValue(input, value) {
         if (input.type === 'checkbox') {
             input.checked = Boolean(value);
+            input.defaultChecked = Boolean(value);
         } else if (input.type === 'radio') {
-            input.checked = (input.value === value.toString());
+            const checked = input.value === String(value);
+            input.checked = checked;
+            input.defaultChecked = checked;
         } else if (input.type === 'number' || input.type === 'range') {
             input.valueAsNumber = Number(value);
+            input.defaultValue = String(value);
         } else {
             input.value = value;
+            input.defaultValue = value;
         }
     }
     
@@ -119,6 +127,7 @@ const AtomicForms = (function() {
         
         // Создаем базовое связывание
         const binding = createBinding(component, form);
+        if (!binding) return null;
         
         // Добавляем обработчики событий
         form.addEventListener('submit', (e) => {
@@ -202,10 +211,14 @@ const AtomicForms = (function() {
             
             // Проверка на pattern
             if (input.pattern && value) {
-                const pattern = new RegExp(input.pattern);
-                if (!pattern.test(value)) {
-                    errors[fieldName] = input.title || 'Неверный формат';
-                    return;
+                try {
+                    const pattern = new RegExp(input.pattern);
+                    if (!pattern.test(value)) {
+                        errors[fieldName] = input.title || 'Неверный формат';
+                        return;
+                    }
+                } catch (error) {
+                    console.error(`[AtomicForms] Invalid pattern for ${fieldName}:`, error);
                 }
             }
             
@@ -219,12 +232,12 @@ const AtomicForms = (function() {
             }
             
             // Проверка на minlength и maxlength
-            if (input.minLength && value && value.length < input.minLength) {
+            if (input.minLength > 0 && value && value.length < input.minLength) {
                 errors[fieldName] = `Минимальная длина: ${input.minLength}`;
                 return;
             }
             
-            if (input.maxLength && value && value.length > input.maxLength) {
+            if (input.maxLength > 0 && value && value.length > input.maxLength) {
                 errors[fieldName] = `Максимальная длина: ${input.maxLength}`;
                 return;
             }
